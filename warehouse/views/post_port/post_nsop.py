@@ -9131,13 +9131,17 @@ class PostNsop(View):
     async def handle_ltl_bind_group_shipment(
             self, request: HttpRequest
     ) -> tuple[str, dict[str, Any]]:
-        '''LTL 预约出库 - 每组货物创建一条shipment'''
+        '''私仓预约出库 - 每组货物创建一条shipment，按来源页面确定类型'''
         context = {}
         # 获取表单数据
         cargo_groups_json = request.POST.get('cargo_groups', '[]').strip()
         shipment_appointment = request.POST.get('shipment_appointment', '').strip()
         shipped_at = request.POST.get('shipped_at', '').strip()
         warehouse = request.POST.get('warehouse')
+        # scheduled 是“已放行客提”，scheduledFleet 是“已放行自发”。
+        # 其他调用入口沿用原来的 LTL 类型。
+        active_tab = request.POST.get('active_tab', '').strip()
+        shipment_type = '客户自提' if active_tab == 'scheduled' else 'LTL'
 
         # 至少填一个时间
         if not shipment_appointment and not shipped_at:
@@ -9250,7 +9254,7 @@ class PostNsop(View):
             fleet_number = await generate_unique_fleet_number(prefix="FO", timestamp=current_time)
             fleet = Fleet(
                 **{
-                    "fleet_type": 'LTL',
+                    "fleet_type": shipment_type,
                     "appointment_datetime": pickup_time,  # 车次的提货时间
                     "fleet_number": fleet_number,
                     "scheduled_at": current_time,
@@ -9270,7 +9274,7 @@ class PostNsop(View):
             # 创建 Shipment 记录
             shipment_data = {
                 'shipment_batch_number': batch_number,
-                'shipment_type': 'LTL',
+                'shipment_type': shipment_type,
                 'destination': destination,
                 'address': address,
                 'pickup_time': pickup_time,
