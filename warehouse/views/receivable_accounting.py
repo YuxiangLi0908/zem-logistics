@@ -5459,6 +5459,15 @@ class ReceivableAccounting(View):
                     'public_status': status_obj.warehouse_public_status if status_obj else None,
                     'self_status': status_obj.warehouse_other_status if status_obj else None,
                     'finance_status': status_obj.finance_status if status_obj else None,
+                    'incomplete_entry_stages': [
+                        label for field, label in (
+                            ('preport_status', '港前'),
+                            ('warehouse_public_status', '库内公仓'),
+                            ('warehouse_other_status', '库内私仓'),
+                            ('delivery_public_status', '派送公仓'),
+                            ('delivery_other_status', '派送私仓'),
+                        ) if status_obj and getattr(status_obj, field) != 'completed'
+                    ],
                     'has_invoice': bool(inv),
                     'offload_time': order.offload_time,
                     # 放入统计数据供后续计算
@@ -7203,6 +7212,15 @@ class ReceivableAccounting(View):
                     'public_status': status_obj.delivery_public_status if status_obj else None,
                     'self_status': status_obj.delivery_other_status if status_obj else None,
                     'finance_status': status_obj.finance_status if status_obj else None,
+                    'incomplete_entry_stages': [
+                        label for field, label in (
+                            ('preport_status', '港前'),
+                            ('warehouse_public_status', '库内公仓'),
+                            ('warehouse_other_status', '库内私仓'),
+                            ('delivery_public_status', '派送公仓'),
+                            ('delivery_other_status', '派送私仓'),
+                        ) if status_obj and getattr(status_obj, field) != 'completed'
+                    ],
                     'has_invoice': bool(inv),
                     'offload_time': order.offload_time,
                     'is_hold': is_hold,
