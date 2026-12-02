@@ -457,6 +457,16 @@
         border-color: #dee2e6;
     }
 
+    .finance-system .incomplete-entry-note {
+        display: block;
+        margin-top: 4px;
+        color: #6b7280;
+        font-size: 11px;
+        font-weight: 400;
+        line-height: 1.4;
+        white-space: normal;
+    }
+
     .status-badge.in-progress {
         background: linear-gradient(135deg, #d1ecf1, #bee5eb);
         color: #0c5460;
@@ -857,7 +867,13 @@
                                             {% endif %}
                                         </td>
                                         <td class="td">
-                                            <span class="status-badge {{ item.finance_status|default:'unstarted' }}">{% if item.finance_status == 'tobeconfirmed' %}财务已回退{% elif item.finance_status == 'completed' %}财务已完成{% elif not item.finance_status or item.finance_status == 'unstarted' %}财务未确认{% else %}{{ item.finance_status }}{% endif %}</span></td>
+                                            <span class="status-badge {{ item.finance_status|default:'unstarted' }}">{% if item.finance_status == 'tobeconfirmed' %}财务已回退{% elif item.finance_status == 'completed' %}财务已完成{% elif not item.finance_status or item.finance_status == 'unstarted' %}财务未确认{% else %}{{ item.finance_status }}{% endif %}</span>
+                                            {% if not item.finance_status or item.finance_status == 'unstarted' %}
+                                                {% if item.incomplete_entry_stages %}
+                                                    <small class="incomplete-entry-note">{{ item.incomplete_entry_stages|join:"、" }}未完成</small>
+                                                {% endif %}
+                                            {% endif %}
+                                        </td>
                                         <td class="td">
                                             {{ item.warehouse_public_reason|default_if_none:'-' }}
                                         </td>
@@ -1087,7 +1103,13 @@
                                             {% endif %}
                                         </td>
                                         <td class="td">
-                                            <span class="status-badge {{ item.finance_status|default:'unstarted' }}">{% if item.finance_status == 'tobeconfirmed' %}财务已回退{% elif item.finance_status == 'completed' %}财务已完成{% elif not item.finance_status or item.finance_status == 'unstarted' %}财务未确认{% else %}{{ item.finance_status }}{% endif %}</span></td>
+                                            <span class="status-badge {{ item.finance_status|default:'unstarted' }}">{% if item.finance_status == 'tobeconfirmed' %}财务已回退{% elif item.finance_status == 'completed' %}财务已完成{% elif not item.finance_status or item.finance_status == 'unstarted' %}财务未确认{% else %}{{ item.finance_status }}{% endif %}</span>
+                                            {% if not item.finance_status or item.finance_status == 'unstarted' %}
+                                                {% if item.incomplete_entry_stages %}
+                                                    <small class="incomplete-entry-note">{{ item.incomplete_entry_stages|join:"、" }}未完成</small>
+                                                {% endif %}
+                                            {% endif %}
+                                        </td>
                                         <td class="td">
                                             {{ item.warehouse_other_reason|default_if_none:'-' }}
                                         </td>
