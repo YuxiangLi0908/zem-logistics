@@ -356,6 +356,36 @@
     }
 
     /* 状态徽章样式优化 */
+    .finance-system .status-badge {
+        padding: 8px 14px;
+        border-radius: 14px;
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-block;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        border: 1px solid transparent;
+        line-height: 1.2;
+    }
+
+    .finance-system .status-badge.unstarted {
+        background: linear-gradient(135deg, #e9ecef, #dee2e6);
+        color: #495057;
+        border-color: #dee2e6;
+    }
+
+    .finance-system .status-badge.tobeconfirmed {
+        background: linear-gradient(135deg, #ffe6cc, #ffd9b3);
+        color: #cc6600;
+        border-color: #ffd9b3;
+    }
+
+    .finance-system .status-badge.completed {
+        background: linear-gradient(135deg, #d1edff, #b3e0ff);
+        color: var(--primary-color);
+        border-color: #b3e0ff;
+    }
+
     .status-badge.rejected {
         background-color: #f44336;
         color: white;
