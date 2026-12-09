@@ -589,7 +589,7 @@ class OrderQuantity(View):
                 }
                 return self.template_historical, context
         
-        if transfer_table:  # 如果需要一张表中转，比如提拆柜账单，需要invoice表中转
+        if transfer_table:  # 旧版账单明细需要通过总账单表中转
             filter_kwargs = {search_process: search_value}
             transfer_model = apps.get_model("warehouse", transfer_table)
             transfer_table = await sync_to_async(transfer_model.objects.get)(
@@ -639,6 +639,9 @@ class OrderQuantity(View):
                     .select_related("history_user")
                     .order_by("-history_date")
                 )
+
+        if model_info.get("filters"):
+            history_records = history_records.filter(**model_info["filters"])
 
         # 转换为同步查询
         history_records = await sync_to_async(list)(history_records)
