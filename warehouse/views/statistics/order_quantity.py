@@ -586,6 +586,7 @@ class OrderQuantity(View):
                     "records": [],
                     "simple_results": simple_results,
                     "show_simple_results": True,
+                    "queried_model": Shipment.__name__,
                 }
                 return self.template_historical, context
         
@@ -823,6 +824,7 @@ class OrderQuantity(View):
             "search_field": search_field,
             "search_value": search_value,
             "records": records_data,
+            "queried_model": original_model.__name__,
         }
         return self.template_historical, context
 

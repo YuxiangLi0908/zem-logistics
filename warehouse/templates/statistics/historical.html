@@ -57,8 +57,11 @@
         </div>
     </div>
     <div class="card" style="border: none; border-radius: 0.5rem; box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);">
-      <div class="card-header" style="background-color: #f8f9fa; padding: 0.75rem 1.25rem; border-bottom: 1px solid rgba(0, 0, 0, 0.125);">
+      <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; background-color: #f8f9fa; padding: 0.75rem 1.25rem; border-bottom: 1px solid rgba(0, 0, 0, 0.125);">
           <h6 style="margin-bottom: 0; font-size: 1rem;">查询结果</h6>
+          {% if queried_model %}
+          <span style="font-size: 0.875rem; color: #6c757d;">查询表：<code style="color: #0d6efd; font-weight: 600; overflow-wrap: anywhere;">{{ queried_model }}</code></span>
+          {% endif %}
       </div>
       {% if show_simple_results %}
       <div class="card-body" style="padding: 1rem;">
