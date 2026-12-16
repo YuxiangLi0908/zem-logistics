@@ -56,6 +56,16 @@
             <p>例外区域（C列）和例外值（D列）可留空；需要仓库专用规则时填写 LA、NJ 或 SAV 及对应数字。每类三个参数必须一起填写，可以仅配置一类。</p>
             <p><b>优先使用所选报价表的配置，不受新旧规则 ETD 分界限制。没有配置的类别沿用系统当前规则：ETD ≥ 2025-04-01（含LA），热门小数 ≤ 0.5 补0.5板、&gt; 0.5 补1板，冷门有小数补1板；此前按旧规：热门小数 ≤ 0.9 补0.5板、&gt; 0.9 补1板，冷门有小数补1板。所有规则仅处理大于0的小数部分。</b></p>
         </details>
+        <details style="margin-top:14px;padding:12px;background:#f0f6ff;border:1px solid #d4e3fc;border-radius:6px;font-size:12px;line-height:1.8;">
+            <summary style="cursor:pointer;font-weight:600;">Excel 整柜件数规则填写说明</summary>
+            <p>在“组合柜规则”工作表的 <b>▶ global_rules</b> 区域成对增加以下两行：</p>
+            <table class="table table-sm" style="font-size:11px;">
+                <thead><tr><th>参数名称（A列）</th><th>默认值（B列）</th></tr></thead>
+                <tbody><tr><td>pcs_limit</td><td>1200</td></tr><tr><td>overpcs_fee</td><td>100</td></tr></tbody>
+            </table>
+            <p>组合柜确认账单时，按同柜号下所有 Pallet 记录的 pcs 之和计算整柜总件数。超过1200件固定加收一次100美元，正好1200件不加收。</p>
+            <p>例外区域（C列）、例外值（D列）可留空；仓库专用规则可填写 LA、NJ 或 SAV 及对应数字。上传时只填一项会提示补齐；计算时缺少任意一项均跳过，不加收超件费。</p>
+        </details>
     </div>
 
     <div style="flex: 1; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); min-width: 0;">

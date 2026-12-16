@@ -1276,6 +1276,25 @@ class QuoteManagement(View):
                         rule["default"] = value
                     else:
                         rule["exceptions"][zone] = value
+        # 整柜件数限制为可选项，阈值和固定加收金额必须成对配置。
+        pcs_keys = ("pcs_limit", "overpcs_fee")
+        if any(key in result["global_rules"] for key in pcs_keys):
+            if not all(key in result["global_rules"] for key in pcs_keys):
+                raise ValueError("组合柜件数规则必须同时填写 pcs_limit 和 overpcs_fee")
+            for key in pcs_keys:
+                rule = result["global_rules"][key]
+                for zone, raw in {"default": rule["default"], **rule["exceptions"]}.items():
+                    try:
+                        value = float(raw)
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        raise ValueError(f"组合柜规则 {key}（{zone}）必须为非负数字") from exc
+                    if not math.isfinite(value) or value < 0 or (key == "pcs_limit" and not value.is_integer()):
+                        raise ValueError(f"组合柜规则 {key}（{zone}）无效：件数上限须为非负整数，超件费须为非负金额")
+                    value = int(value) if key == "pcs_limit" else round(value, 2)
+                    if zone == "default":
+                        rule["default"] = value
+                    else:
+                        rule["exceptions"][zone] = value
         # 创建 FeeDetail 记录
         fee_detail_data = {
             "quotation_id": quote,

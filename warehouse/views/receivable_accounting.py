@@ -11888,6 +11888,67 @@ class ReceivableAccounting(View):
         return std_plt['default']
     
 
+    def _get_combina_overpcs_fee(self, order, stipulate=None):
+        """按同一柜号下所有 Pallet.pcs 之和计算一次固定超件费。"""
+        if stipulate is None:
+            quotation, error = self._get_quotation_for_order(order, "receivable")
+            if error:
+                raise ValueError(error)
+            stipulate = FeeDetail.objects.get(
+                quotation_id=quotation.id, fee_type="COMBINA_STIPULATE"
+            ).details
+
+        rules = stipulate.get("global_rules", {})
+        keys = ("pcs_limit", "overpcs_fee")
+        result = {"is_configured": False, "is_over": False, "fee": 0.0}
+        # 上传时校验参数配对；计算兼容旧报价，缺少任意一项均跳过。
+        if not all(key in rules for key in keys):
+            return result
+
+        warehouse = order.retrieval_id.retrieval_destination_area
+        values = {}
+        for key in keys:
+            rule = rules[key]
+            raw = rule.get("exceptions", {}).get(warehouse, rule.get("default"))
+            try:
+                value = float(raw)
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise ValueError(f"组合柜规则 {key} 的值 {raw!r} 必须为非负数字") from exc
+            if not math.isfinite(value) or value < 0 or (key == "pcs_limit" and not value.is_integer()):
+                raise ValueError(f"组合柜规则 {key} 的值 {raw!r} 无效：件数上限须为非负整数，超件费须为非负金额")
+            values[key] = value
+
+        total_pcs = Pallet.objects.filter(
+            container_number_id=order.container_number_id
+        ).aggregate(total=Sum("pcs"))["total"] or 0
+        limit = int(values["pcs_limit"])
+        fixed_fee = round(values["overpcs_fee"], 2)
+        return {
+            "is_configured": True,
+            "is_over": total_pcs > limit,
+            "current_pcs": total_pcs,
+            "limit_pcs": limit,
+            "extra_pcs": max(total_pcs - limit, 0),
+            "fixed_fee": fixed_fee,
+            "fee": fixed_fee if total_pcs > limit else 0.0,
+        }
+
+    @transaction.atomic
+    def _save_combina_overpcs_fee(self, invoice, container, overpcs):
+        """刷新自动计算的超件费，同一账单重复保存也只保留一条。"""
+        Invoicev2.objects.select_for_update().get(pk=invoice.pk)
+        InvoiceItemv2.objects.filter(
+            invoice_number=invoice, invoice_type="receivable",
+            item_category="combina_extra_fee", description="整柜超件费",
+        ).delete()
+        if overpcs["fee"] > 0:
+            InvoiceItemv2.objects.create(
+                container_number=container, invoice_number=invoice,
+                invoice_type="receivable", item_category="combina_extra_fee",
+                description="整柜超件费", qty=1, rate=overpcs["fee"], amount=overpcs["fee"],
+                note=f"整柜卡板共{overpcs['current_pcs']}件，上限{overpcs['limit_pcs']}件，超出{overpcs['extra_pcs']}件，整柜固定加收一次",
+            )
+
     def handle_container_invoice_combina_get(
         self, request: HttpRequest,
     ) -> tuple[Any, Any]:
@@ -11986,6 +12047,9 @@ class ReceivableAccounting(View):
         except FeeDetail.DoesNotExist:
             raise ValueError(f"报价表 {matching_quotation.quotation_id} 中未找到组合柜规则（fee_type=COMBINA_STIPULATE）")
         
+        # 超件费采用本账单匹配报价中的规则，合计同柜号下所有卡板的 pcs。
+        overpcs = self._get_combina_overpcs_fee(order, stipulate)
+
         # 报价表-仓点组合柜价格
         fee_details = self._get_combina_fee_details(warehouse, vessel_etd, customer_name)
         if isinstance(fee_details, dict) and fee_details.get("error_messages"):
@@ -12188,6 +12252,7 @@ class ReceivableAccounting(View):
                     },
                 },
                 "addition_fee": addition_fee,
+                "overpcs": overpcs,
             },
         }
         # 超板详情展示
@@ -12216,6 +12281,7 @@ class ReceivableAccounting(View):
             + overpallets_fee
             + overregion_pickup_fee
             + addition_fee['add_fee']
+            + overpcs["fee"]
             - payout_total_amount
         )
 
@@ -12274,7 +12340,10 @@ class ReceivableAccounting(View):
         is_overregion = bool(not_combine_warehouse_list)
 
         # 港前-仓库-派送录入的费用显示到界面上
-        actual_fees = self._combina_get_extra_fees(invoice)
+        actual_fees = [
+            fee for fee in self._combina_get_extra_fees(invoice)
+            if not (fee["item_category"] == "combina_extra_fee" and fee["description"] == "整柜超件费")
+        ]
 
         container_type_temp = 0 if "40" in container.container_type else 1
         context.update(
@@ -12915,6 +12984,16 @@ class ReceivableAccounting(View):
         container_number = request.POST.get("container_number")
         invoice_number = request.POST.get("invoice_number")
         invoice = Invoicev2.objects.get(invoice_number=invoice_number)
+        order = Order.objects.select_related("retrieval_id", "vessel_id", "customer_name").get(
+            container_number=invoice.container_number,
+            container_number__container_number=container_number,
+        )
+        # 在任何写入前重新核算，金额不采用前端传值。
+        overpcs = self._get_combina_overpcs_fee(order)
+        overpcs_item_ids = set(str(pk) for pk in InvoiceItemv2.objects.filter(
+            invoice_number=invoice, invoice_type="receivable",
+            item_category="combina_extra_fee", description="整柜超件费",
+        ).values_list("pk", flat=True))
         overweight_fee = float(request.POST.get("overweight_fee", 0))
         overpallet_fee_str = request.POST.get("overpallet_fee")
         is_fix_page = request.POST.get("is_fix_page")
@@ -12942,6 +13021,8 @@ class ReceivableAccounting(View):
         if items_data_json:
             items_data = json.loads(items_data_json)
             for item in items_data:
+                if str(item.get("id")) in overpcs_item_ids:
+                    continue
                 total_fee += float(item.get('amount', 0))
                 item_id = item.get('id')
                 if not item_id:
@@ -13095,8 +13176,10 @@ class ReceivableAccounting(View):
         ]
         bulk_create_with_history(invoice_item_instances, InvoiceItemv2)
 
-        # 重新计算总费用
-        self._calculate_invoice_total_amount(invoice)
+        self._save_combina_overpcs_fee(invoice, container, overpcs)
+
+        # 此汇总包含 combina_extra_fee，避免再次按五个阶段相加时漏掉组合柜附加费。
+        self._update_invoice_total(invoice, container, True)
 
         order = Order.objects.get(container_number__container_number=container_number)
 
