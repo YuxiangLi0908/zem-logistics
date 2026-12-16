@@ -740,6 +740,37 @@ class OrderQuantity(View):
                 {"station_fields": station_fields, "all_fields": display_fields}
             )
 
+            if record.history_type == "+":
+                creation_fields = {}
+                creation_empty_fields = []
+                creation_default_fields = {}
+                for field_name, value in all_fields.items():
+                    field_cn = get_field_display_name(field_name)
+                    if (
+                        value is None
+                        or isinstance(value, str) and not value.strip()
+                        or isinstance(value, (list, tuple, set, dict)) and not value
+                    ):
+                        creation_empty_fields.append(field_cn)
+                        continue
+
+                    # 创建记录没有旧值，仅将仍等于静态模型默认值的字段单独汇总。
+                    # 未配置默认值的 0、False 仍作为有效值展示。
+                    model_field = record._meta.get_field(field_name)
+                    if (
+                        model_field.has_default()
+                        and not callable(model_field.default)
+                        and not self.is_value_changed(model_field.default, value)
+                    ):
+                        creation_default_fields[field_cn] = display_fields[field_cn]
+                    else:
+                        creation_fields[field_cn] = display_fields[field_cn]
+                record_data.update({
+                    "creation_fields": creation_fields,
+                    "creation_empty_fields": creation_empty_fields,
+                    "creation_default_fields": creation_default_fields,
+                })
+
             if record.history_type == "~":  # 修改记录需要特殊处理
                 changes = []
 

@@ -107,9 +107,9 @@
                     <tr style="background: {% cycle '#ffffff' '#f8f9fa' %};">
                         <td style="padding: 15px; text-align: center;">{{ q.filename }}</td>
                         <td style="padding: 15px; text-align: center;"
-                        data-sort-value="{{ q.effective_date|date:'Y-m-d' }}">{{ q.effective_date|date:"Y-M-j" }}</td>
+                        data-sort-value="{{ q.effective_date|date:'Y-m-d' }}">{{ q.effective_date|date:"Y/m/d" }}</td>
                         <td style="padding: 15px; text-align: center;"
-                        data-sort-value="{{ q.upload_date|date:'Y-m-d' }}">{{ q.upload_date|date:"Y-M-j" }}</td>
+                        data-sort-value="{{ q.upload_date|date:'Y-m-d' }}">{{ q.upload_date|date:"Y/m/d" }}</td>
                         <td style="padding: 15px; text-align: center;">{{ q.is_user_exclusive|yesno:"否,是" }}</td>
                         <td style="padding: 15px; text-align: center;" data-customer-value="{{ q.exclusive_user|default:'' }}">{{ q.exclusive_user|default:"" }}</td>
                         <td style="padding: 15px; text-align: center;">{{ q.version }}</td>

@@ -174,13 +174,23 @@
                             {% if record.display_type == '创建' %}
                                 <div style="color: #198754; font-weight: 600; margin-bottom: 0.75rem;">新增记录</div>
                                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                                    {% for field, value in record.all_fields.items %}
+                                    {% for field, value in record.creation_fields.items %}
                                         <div style="display: flex; align-items: flex-start; gap: 0.5rem;">
                                             <span style="font-weight: 600; min-width: 80px; flex-shrink: 0;">{{ field }}：</span>
-                                            <span style="padding: 0.25em 0.4em; border-radius: 0.25rem; font-size: 0.85em; background-color: #198754; color: white; word-break: break-word;">{{ value|default:'-' }}</span>
+                                            <span style="padding: 0.25em 0.4em; border-radius: 0.25rem; font-size: 0.85em; background-color: #198754; color: white; word-break: break-word;">{{ value }}</span>
                                         </div>
                                     {% endfor %}
                                 </div>
+                                {% if record.creation_empty_fields or record.creation_default_fields %}
+                                <div style="margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px dashed #dee2e6; font-size: 0.8rem; color: #6c757d; line-height: 1.7;">
+                                    {% if record.creation_empty_fields %}
+                                    <div><strong>空值字段：</strong>{{ record.creation_empty_fields|join:"、" }}</div>
+                                    {% endif %}
+                                    {% if record.creation_default_fields %}
+                                    <div><strong>保持默认值（未改变）：</strong>{% for field, value in record.creation_default_fields.items %}{{ field }}（{{ value }}）{% if not forloop.last %}、{% endif %}{% endfor %}</div>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
                             {% elif record.display_type == '删除' %}
                                 <div style="color: #dc3545;">删除记录</div>
                             {% else %}
