@@ -43,7 +43,8 @@
     .cargo-volume-page .cv-table tr.cv-data-row:nth-child(even) { background: #fafbfd; }
     .cargo-volume-page .cv-table tr.cv-data-row:hover { background: #eff7ff; }
     .cargo-volume-page .cv-table .cv-group-start td { border-top: 2px solid #d5deea; }
-    .cargo-volume-page .cv-table .cv-customer-cell { min-width: 180px; width: 20%; text-align: center; background: #f5f7fa; border-right: 2px solid #dce3eb; }
+    .cargo-volume-page .cv-table .cv-customer-cell { min-width: 180px; width: 20%; text-align: center; vertical-align: top; background: #f5f7fa; border-right: 2px solid #dce3eb; }
+    .cargo-volume-page .cv-customer-info { position: sticky; top: calc(var(--cv-customer-header-height, 90px) + 8px); z-index: 1; padding: 8px 4px; background: #f5f7fa; border-radius: 5px; }
     .cargo-volume-page .cv-customer-name { display: block; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
     .cargo-volume-page .cv-customer-total { display: block; margin-top: 6px; color: #718096; font-size: 12px; font-weight: 400; }
     .cargo-volume-page .cv-customer-toggle { border: 0; background: transparent; color: #2c3e50; padding: 4px; font: inherit; font-weight: 700; cursor: pointer; }
@@ -150,9 +151,9 @@
             <button type="button" class="cv-small-button" id="cv-reset-filters">清空筛选</button>
             <span class="cv-count" id="cv-result-count">{{ totals.customer_count }} 个客户 · {{ totals.destination_count }} 个目的地 · {{ totals.packinglist_count }} 条装箱单记录</span>
         </div>
-        <div class="cv-table-wrap" data-cv-panel="customer" {% if group_by != 'customer' %}hidden{% endif %}>
+        <div class="cv-table-wrap" id="cv-customer-panel" data-cv-panel="customer" {% if group_by != 'customer' %}hidden{% endif %}>
             <table class="cv-table">
-                <thead>
+                <thead id="cv-customer-head">
                     <tr><th>客户</th><th>目的地</th><th class="cv-number">总 CBM</th><th class="cv-number">已出库 CBM</th><th class="cv-number">未出库 CBM</th></tr>
                     <tr class="cv-column-filters">
                         <th><input type="search" data-cv-filter="customer" form="cargo-volume-form" value="{{ customer_keyword }}" placeholder="搜索客户" aria-label="搜索客户" autocomplete="off"></th>
@@ -166,8 +167,10 @@
                         <tr class="cv-data-row{% if forloop.first %} cv-group-start{% endif %}">
                             {% if forloop.first %}
                             <td class="cv-customer-cell" rowspan="{{ customer.destinations|length }}">
-                                <span class="cv-customer-name">{{ customer.customer_name }}</span>
-                                <small class="cv-customer-total">总计 {{ customer.total_cbm|floatformat:3 }} CBM</small>
+                                <div class="cv-customer-info">
+                                    <span class="cv-customer-name">{{ customer.customer_name }}</span>
+                                    <small class="cv-customer-total">总计 {{ customer.total_cbm|floatformat:3 }} CBM</small>
+                                </div>
                             </td>
                             {% endif %}
                             <td>{{ row.destination }}</td><td class="cv-number">{{ row.total_cbm|floatformat:3 }}</td><td class="cv-number cv-shipped">{{ row.shipped_cbm|floatformat:3 }}</td><td class="cv-number cv-unshipped">{{ row.unshipped_cbm|floatformat:3 }}</td>
@@ -237,6 +240,8 @@
     const columnInputs = [...root.querySelectorAll('[data-cv-filter]')];
     const onlyUnshipped = root.querySelector('#cv-only-unshipped');
     const customerBody = root.querySelector('#cv-customer-body');
+    const customerPanel = root.querySelector('#cv-customer-panel');
+    const customerHead = root.querySelector('#cv-customer-head');
     const destinationBody = root.querySelector('#cv-destination-body');
     const groupInput = root.querySelector('#cv-group-by');
     const exportButton = root.querySelector('#cv-export');
@@ -369,6 +374,10 @@
         tr.appendChild(td);
         body.appendChild(tr);
     }
+    function updateCustomerStickyOffset() {
+        const height = customerHead.getBoundingClientRect().height;
+        if (height > 0) customerPanel.style.setProperty('--cv-customer-header-height', Math.ceil(height) + 'px');
+    }
     function renderCustomers() {
         customerBody.replaceChildren();
         const fragment = document.createDocumentFragment();
@@ -380,13 +389,15 @@
                 if (index === 0) {
                     const td = element('td', 'cv-customer-cell');
                     td.rowSpan = rows.length;
+                    const info = element('div', 'cv-customer-info');
                     const toggle = element('button', 'cv-customer-toggle', (collapsed ? '▸ ' : '▾ ') + customer.customer_name);
                     toggle.type = 'button';
                     toggle.dataset.cvCustomerKey = customer.key;
                     toggle.setAttribute('aria-expanded', String(!collapsed));
                     toggle.title = collapsed ? '展开客户目的地' : '折叠客户目的地';
-                    td.appendChild(toggle);
-                    td.appendChild(element('small', 'cv-customer-total', '总计 ' + format(customer.total_cbm) + ' CBM'));
+                    info.appendChild(toggle);
+                    info.appendChild(element('small', 'cv-customer-total', '总计 ' + format(customer.total_cbm) + ' CBM'));
+                    td.appendChild(info);
                     tr.appendChild(td);
                 }
                 tr.appendChild(element('td', '', row.destination));
@@ -496,10 +507,14 @@
                 panel.hidden = panel.dataset.cvPanel !== mode;
             });
             updateGroupControls(mode);
+            if (mode === 'customer') updateCustomerStickyOffset();
         });
     });
     updateGroupControls(groupInput.value);
     applyFilters();
+    updateCustomerStickyOffset();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(updateCustomerStickyOffset).observe(customerHead);
+    window.addEventListener('resize', updateCustomerStickyOffset);
     exportButton.addEventListener('click', async () => {
         if (!scope.can_export || exportButton.disabled) return;
         applyFilters();
