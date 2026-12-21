@@ -1,32 +1,48 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from io import BytesIO
 from typing import Any, Optional
 from urllib import request
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytz
 from asgiref.sync import sync_to_async
+from dateutil.relativedelta import relativedelta
 from django.db import models
-from django.db.models import Case, When, Value, IntegerField, F
-from django.http import HttpRequest, HttpResponse
+from django.db.models import Case, Count, Exists, F, FloatField, IntegerField, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models.functions import Coalesce, TruncMonth
+from django.http import FileResponse, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views import View
 from office365.runtime.compat import is_absolute_url
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from pyhanko.sign.validation.ltv import retrieve_adobe_revocation_info
 
 from warehouse.models.container import Container
 from warehouse.models.customer import Customer
 from warehouse.models.offload import Offload
 from warehouse.models.order import Order
+from warehouse.models.packing_list import PackingList
 from warehouse.models.retrieval import Retrieval
+from warehouse.models.warehouse import ZemWarehouse
 
 
 class PrePortDash(View):
     template_main = "pre_port/dashboard/01_pre_port_summary.html"
+    template_cargo_volume_summary = "statistics/cargo_volume_summary.html"
+    page_mode = None
 
     async def get(self, request: HttpRequest) -> HttpResponse:
         if not await self._user_authenticate(request):
             return redirect("login")
+        if self.page_mode == "cargo_volume_summary":
+            return await sync_to_async(self.handle_cargo_volume_summary_get)(request)
         step = request.GET.get("step", None)
         if step == "all":
             template, context = await self.handle_all_get(warehouse="all", tab="summary")
@@ -620,6 +636,284 @@ class PrePortDash(View):
             template, context = await self.handle_all_get(start_date_eta, end_date_eta,warehouse=warehouse,tab="summary")
         return template, context
 
+
+    def handle_cargo_volume_summary_get(self, request: HttpRequest) -> HttpResponse:
+        today = timezone.localdate(timezone=ZoneInfo("Asia/Shanghai"))
+        start_value = request.GET.get("start_date", "").strip() or (today - relativedelta(months=2)).isoformat()
+        end_value = request.GET.get("end_date", "").strip() or (today + relativedelta(months=2)).isoformat()
+        warehouse = request.GET.get("warehouse", "NJ-07001").strip()
+        group_by = request.GET.get("group_by", "customer")
+        if group_by not in ("customer", "destination"):
+            group_by = "customer"
+        customer_keyword = request.GET.get("customer_keyword", "").strip()
+        destination_keyword = request.GET.get("destination_keyword", "").strip()
+        only_unshipped = request.GET.get("only_unshipped") == "1"
+        export_requested = request.GET.get("export") == "1"
+        warehouse_options = [
+            name for name in ZemWarehouse.objects.order_by("name").values_list("name", flat=True).distinct()
+            if name and name.strip()
+        ]
+        has_searched = "search" in request.GET or "warehouse" in request.GET or export_requested
+        context = {
+            "warehouse_options": warehouse_options,
+            "warehouse": warehouse,
+            "start_date": start_value,
+            "end_date": end_value,
+            "group_by": group_by,
+            "customer_keyword": customer_keyword,
+            "destination_keyword": destination_keyword,
+            "only_unshipped": only_unshipped,
+            "all_rows": [],
+            "month_columns": [],
+            "destination_colspan": 5,
+            "has_searched": has_searched,
+            "errors": [],
+            **self._cargo_volume_summarize([]),
+        }
+        if has_searched:
+            if not warehouse or warehouse not in warehouse_options:
+                context["errors"].append("请选择有效的仓库后再查询。")
+            try:
+                start_date = date.fromisoformat(start_value)
+                end_date = date.fromisoformat(end_value)
+                if start_date > end_date:
+                    context["errors"].append("开始时间不能晚于结束时间。")
+            except ValueError:
+                context["errors"].append("日期格式不正确，请使用日期选择框填写开始时间和结束时间。")
+            if not context["errors"]:
+                month_columns = self._cargo_volume_month_columns(start_date, end_date)
+                all_rows = self._cargo_volume_summarize(self._cargo_volume_query_rows(warehouse, start_date, end_date))["summary_rows"]
+                filtered_rows = self._cargo_volume_filter_rows(all_rows, customer_keyword, destination_keyword, only_unshipped)
+                context.update(self._cargo_volume_summarize(filtered_rows, month_columns))
+                context["all_rows"] = all_rows
+                context["month_columns"] = month_columns
+                context["destination_colspan"] = 5 + len(month_columns)
+                if export_requested:
+                    return self._cargo_volume_export_excel(context, filtered_rows, warehouse, start_date, end_date)
+        if export_requested:
+            return JsonResponse({"error": "；".join(context["errors"])}, status=400)
+        context["query_scope"] = {
+            "warehouse": warehouse, "start_date": start_value, "end_date": end_value,
+            "months": context["month_columns"],
+            "can_export": has_searched and not context["errors"],
+            "empty_message": "请调整查询条件后重试。" if context["errors"] else (
+                "当前仓库及 ETA 范围内暂无货量数据。" if has_searched else "请选择仓库并点击查询，查看货量汇总。"
+            ),
+        }
+        return render(request, self.template_cargo_volume_summary, context)
+
+    @staticmethod
+    def _cargo_volume_month_columns(start_date, end_date):
+        columns = []
+        month = start_date.replace(day=1)
+        while month <= end_date:
+            columns.append({"key": month.strftime("%Y-%m"), "label": f"{month.year}年{month.month}月总 CBM"})
+            if month.year == end_date.year and month.month == end_date.month:
+                break
+            month += relativedelta(months=1)
+        return columns
+
+    def _cargo_volume_packing_lists(self, warehouse, start_date, end_date):
+        # 按项目默认时区解释 ETA 日期，包含结束日期的全天。
+        tz = timezone.get_default_timezone()
+        start_at = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+        end_at = timezone.make_aware(datetime.combine(end_date, time.max), tz)
+        # 仓库条件沿用库存排约的 PackingList 分支。使用子查询，避免一个柜号
+        # 存在重复订单时，关联查询把同一条装箱单的 CBM 重复累加。
+        orders = Order.objects.filter(
+            container_number_id=OuterRef("container_number_id"),
+            retrieval_id__retrieval_destination_precise=warehouse,
+            vessel_id__vessel_eta__gte=start_at,
+            vessel_id__vessel_eta__lte=end_at,
+        ).order_by("pk")
+        return (
+            PackingList.objects.filter(Exists(orders))
+            .annotate(
+                summary_customer_id=Subquery(orders.values("customer_name_id")[:1]),
+                summary_customer_name=Subquery(orders.values("customer_name__zem_name")[:1]),
+                summary_eta=Subquery(orders.values("vessel_id__vessel_eta")[:1]),
+            )
+        )
+
+    def _cargo_volume_query_rows(self, warehouse, start_date, end_date):
+        return list(
+            self._cargo_volume_packing_lists(warehouse, start_date, end_date)
+            .annotate(summary_month=TruncMonth("summary_eta", tzinfo=timezone.get_default_timezone()))
+            .values("summary_customer_id", "summary_customer_name", "destination", "summary_month")
+            .annotate(
+                total_cbm=Coalesce(Sum("cbm"), Value(0.0), output_field=FloatField()),
+                shipped_cbm=Coalesce(
+                    Sum("cbm", filter=Q(shipment_batch_number__shipped_at__isnull=False)),
+                    Value(0.0), output_field=FloatField(),
+                ),
+                packinglist_count=Count("pk"),
+            )
+            .order_by("summary_customer_name", "summary_customer_id", "destination", "summary_month")
+        )
+
+    @staticmethod
+    def _cargo_volume_summarize(rows, month_columns=()):
+        customers = {}
+        destinations = {}
+        totals = {"total_cbm": Decimal(0), "shipped_cbm": Decimal(0), "packinglist_count": 0}
+        for row in rows:
+            customer_id = row["summary_customer_id"]
+            customer_name = (row["summary_customer_name"] or "").strip() or "未填写客户"
+            destination = (row["destination"] or "").strip() or "未填写目的地"
+            total = Decimal(str(row["total_cbm"] or 0))
+            shipped = Decimal(str(row["shipped_cbm"] or 0))
+            monthly_cbm = row.get("monthly_cbm")
+            if monthly_cbm is None:
+                month = row.get("summary_month")
+                monthly_cbm = {month.strftime("%Y-%m"): total} if month else {}
+            count = row["packinglist_count"]
+            customer = customers.setdefault(customer_id, {
+                "customer_id": customer_id, "customer_name": customer_name, "total_cbm": Decimal(0),
+                "shipped_cbm": Decimal(0), "destinations": {},
+            })
+            customer_row = customer["destinations"].setdefault(destination, {
+                "destination": destination, "total_cbm": Decimal(0), "shipped_cbm": Decimal(0), "packinglist_count": 0,
+            })
+            destination_row = destinations.setdefault(destination, {
+                "destination": destination, "customers": set(),
+                "total_cbm": Decimal(0), "shipped_cbm": Decimal(0),
+            })
+            destination_row["customers"].add(customer_name)
+            for item in (customer, customer_row, destination_row, totals):
+                item["total_cbm"] += total
+                item["shipped_cbm"] += shipped
+                item["unshipped_cbm"] = item["total_cbm"] - item["shipped_cbm"]
+                month_totals = item.setdefault("monthly_cbm", {})
+                for key, value in monthly_cbm.items():
+                    month_totals[key] = month_totals.get(key, Decimal(0)) + Decimal(str(value or 0))
+            totals["packinglist_count"] += count
+            customer_row["packinglist_count"] += count
+
+        # 各层均按总 CBM 降序，同货量时按名称排序，保证展示顺序稳定。
+        customer_groups = sorted(customers.values(), key=lambda item: (-item["total_cbm"], item["customer_name"].casefold()))
+        for customer in customer_groups:
+            customer["destinations"] = sorted(customer["destinations"].values(), key=lambda item: (-item["total_cbm"], item["destination"].casefold()))
+        destination_rows = sorted(destinations.values(), key=lambda item: (-item["total_cbm"], item["destination"].casefold()))
+        for row in destination_rows:
+            row["customer_names"] = "、".join(sorted(row.pop("customers"), key=str.casefold))
+            row["monthly_values"] = [row["monthly_cbm"].get(month["key"], Decimal(0)) for month in month_columns]
+        totals.setdefault("unshipped_cbm", Decimal(0))
+        totals.setdefault("monthly_cbm", {})
+        totals["monthly_values"] = [totals["monthly_cbm"].get(month["key"], Decimal(0)) for month in month_columns]
+        totals["customer_count"] = len(customers)
+        totals["destination_count"] = len(destinations)
+        summary_rows = [
+            {"summary_customer_id": customer["customer_id"], "summary_customer_name": customer["customer_name"], **row}
+            for customer in customer_groups for row in customer["destinations"]
+        ]
+        return {"customer_groups": customer_groups, "destination_rows": destination_rows, "totals": totals, "summary_rows": summary_rows}
+
+    @staticmethod
+    def _cargo_volume_filter_rows(rows, customer_keyword, destination_keyword, only_unshipped):
+        customer_keyword = customer_keyword.strip().lower()
+        destination_keyword = destination_keyword.strip().lower()
+        return [
+            row for row in rows
+            if customer_keyword in row["summary_customer_name"].lower()
+            and destination_keyword in row["destination"].lower()
+            and (not only_unshipped or row["unshipped_cbm"] > 0)
+        ]
+
+    def _cargo_volume_export_excel(self, context, filtered_rows, warehouse, start_date, end_date):
+        workbook = Workbook(write_only=True)
+        header_fill = PatternFill("solid", fgColor="34495E")
+        total_fill = PatternFill("solid", fgColor="EAF0F7")
+        body_font = Font(name="微软雅黑", size=10, color="2C3E50")
+
+        def append_row(sheet, values, numeric_columns=(), *, header=False, total=False):
+            cells = []
+            for index, value in enumerate(values, 1):
+                if isinstance(value, datetime):
+                    value = value.replace(tzinfo=None)
+                if isinstance(value, str):
+                    value = ILLEGAL_CHARACTERS_RE.sub("", value)[:32767]
+                cell = WriteOnlyCell(sheet, value=value)
+                if isinstance(value, str):
+                    cell.data_type = "s"
+                cell.font = Font(name="微软雅黑", size=10, bold=True, color="FFFFFF") if header else (
+                    Font(name="微软雅黑", size=10, bold=True, color="2C3E50") if total else body_font
+                )
+                cell.alignment = Alignment(vertical="center", horizontal="right" if index in numeric_columns else "left", wrap_text=True)
+                if header or total:
+                    cell.fill = header_fill if header else total_fill
+                if index in numeric_columns and not header:
+                    cell.number_format = "0.000"
+                elif isinstance(value, datetime):
+                    cell.number_format = "yyyy/mm/dd hh:mm:ss"
+                cells.append(cell)
+            sheet.append(cells)
+
+        def make_sheet(name, headers, widths):
+            sheet = workbook.create_sheet(name)
+            sheet.freeze_panes = "A2"
+            sheet.sheet_view.showGridLines = False
+            for index, width in enumerate(widths, 1):
+                sheet.column_dimensions[get_column_letter(index)].width = width
+            sheet.row_dimensions[1].height = 30
+            append_row(sheet, headers, header=True)
+            return sheet
+
+        headers = ["客户", "目的地", "总 CBM", "已出库 CBM", "未出库 CBM"]
+        customer_sheet = make_sheet("客户目的地汇总", headers, [28, 26, 18, 18, 18])
+        customer_count = 1
+        for customer in context["customer_groups"]:
+            for row in customer["destinations"]:
+                append_row(customer_sheet, [customer["customer_name"], row["destination"], row["total_cbm"], row["shipped_cbm"], row["unshipped_cbm"]], (3, 4, 5))
+                customer_count += 1
+        customer_sheet.auto_filter.ref = f"A1:E{customer_count}"
+
+        month_columns = context["month_columns"]
+        destination_numeric_columns = tuple(range(3, 6 + len(month_columns)))
+        destination_sheet = make_sheet(
+            "目的地汇总", ["目的地", "客户", *headers[2:], *(month["label"] for month in month_columns)],
+            [26, 55, 18, 18, 18, *([24] * len(month_columns))],
+        )
+        for row in context["destination_rows"]:
+            append_row(destination_sheet, [row["destination"], row["customer_names"], row["total_cbm"], row["shipped_cbm"], row["unshipped_cbm"], *row["monthly_values"]], destination_numeric_columns)
+        destination_last_column = get_column_letter(5 + len(month_columns))
+        destination_sheet.auto_filter.ref = f"A1:{destination_last_column}{len(context['destination_rows']) + 1}"
+        totals = context["totals"]
+        total_values = ["合计", "", totals["total_cbm"], totals["shipped_cbm"], totals["unshipped_cbm"]]
+        append_row(customer_sheet, total_values, (3, 4, 5), total=True)
+        append_row(destination_sheet, [*total_values, *totals["monthly_values"]], destination_numeric_columns, total=True)
+
+        detail_sheet = make_sheet(
+            "装箱单明细",
+            ["客户", "柜号", "目的地", "ETA", "CBM", "出库状态", "出库时间", "预约批次", "派送方式", "派送类型", "唛头", "FBA", "REF", "PackingList ID"],
+            [28, 22, 26, 23, 16, 14, 23, 28, 20, 16, 35, 35, 35, 18],
+        )
+        selected = {(row["summary_customer_id"], row["destination"]) for row in filtered_rows}
+        detail_count = 1
+        if selected:
+            details = self._cargo_volume_packing_lists(warehouse, start_date, end_date).values(
+                "pk", "summary_customer_id", "summary_customer_name", "summary_eta",
+                "container_number__container_number", "destination", "cbm", "delivery_method", "delivery_type",
+                "shipping_mark", "fba_id", "ref_id", "shipment_batch_number__shipment_batch_number", "shipment_batch_number__shipped_at",
+            ).order_by("summary_customer_name", "destination", "pk")
+            for item in details.iterator(chunk_size=2000):
+                destination = (item["destination"] or "").strip() or "未填写目的地"
+                if (item["summary_customer_id"], destination) not in selected:
+                    continue
+                shipped_at = item["shipment_batch_number__shipped_at"]
+                append_row(detail_sheet, [
+                    (item["summary_customer_name"] or "").strip() or "未填写客户",
+                    item["container_number__container_number"], destination, item["summary_eta"], item["cbm"] or 0,
+                    "已出库" if shipped_at is not None else "未出库", shipped_at,
+                    item["shipment_batch_number__shipment_batch_number"], item["delivery_method"], item["delivery_type"],
+                    item["shipping_mark"], item["fba_id"], item["ref_id"], item["pk"],
+                ], (5,))
+                detail_count += 1
+        detail_sheet.auto_filter.ref = f"A1:N{detail_count}"
+        buffer = BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        filename = f"货量汇总-{warehouse}-{start_date:%Y%m%d}-{end_date:%Y%m%d}.xlsx"
+        return FileResponse(buffer, as_attachment=True, filename=filename, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     async def _user_authenticate(self, request: HttpRequest):
         if await sync_to_async(lambda: request.user.is_authenticated)():

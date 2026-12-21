@@ -77,6 +77,11 @@ urlpatterns = [
     ),
     path("oct_summary/", OctSummaryView.as_view(), name="oct_summary"),
     path("information_update/", InformationUpdate.as_view(), name="information_update"),
+    path(
+        "cargo_volume_summary/",
+        PrePortDash.as_view(page_mode="cargo_volume_summary", http_method_names=["get", "head", "options"]),
+        name="cargo_volume_summary",
+    ),
     path("container_pickup/", ScheduleRetrieval.as_view(), name="schedule_pickup"),
     path("palletize/", Palletization.as_view(), name="palletization"),
     path("warehouse_operations/", WarehouseOperations.as_view(), name="warehouse_operations"),
