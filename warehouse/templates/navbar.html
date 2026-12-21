@@ -331,6 +331,7 @@
                 {path: '/container_pickup/'},
                 {path: '/oct_summary/'},
                 {path: '/information_update/'},
+                {path: '/cargo_volume_summary/'},
                 {path: '/schedule_pickup/'},
                 {path: '/container_tracking/', query: 'step=handle_generous_and_wide_planted'},
             ],
@@ -349,6 +350,7 @@
                 {label: 'OCT汇总', url: '{% url 'oct_summary' %}?step=all', target: '_blank'},
                 {label: '货柜进度汇总', url: '{% url 'contaier_pre_port_summary_dash' %}?step=all', target: '_blank'},
                 {label: '信息更新', url: '{% url 'information_update' %}?step=all', target: '_blank'},
+                {label: '货量汇总', url: '{% url 'cargo_volume_summary' %}', target: '_blank'},
             ]
         },
         {

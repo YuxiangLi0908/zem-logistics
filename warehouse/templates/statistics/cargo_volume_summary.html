@@ -1,0 +1,549 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<style>
+    .cargo-volume-page { margin: 20px; background: #fff; border-radius: 10px; box-shadow: 0 0 20px rgba(0,0,0,.09); overflow: hidden; color: #2c3e50; }
+    .cargo-volume-page * { box-sizing: border-box; }
+    .cargo-volume-page [hidden] { display: none !important; }
+    .cargo-volume-page .cv-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 22px 28px; color: #fff; background: linear-gradient(135deg,#2c3e50,#4a6491); }
+    .cargo-volume-page .cv-title { margin: 0; color: #fff; font-size: 25px; font-weight: 700; }
+    .cargo-volume-page .cv-title i { margin-right: 10px; }
+    .cargo-volume-page .cv-subtitle { margin: 6px 0 0; color: #e0e8f3; font-size: 13px; }
+    .cargo-volume-page .cv-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding: 13px 16px; border-radius: 8px; background: rgba(255,255,255,.15); }
+    .cargo-volume-page .cv-field { display: flex; flex-direction: column; gap: 5px; }
+    .cargo-volume-page .cv-field label { color: #fff; font-size: 13px; font-weight: 600; margin: 0; }
+    .cargo-volume-page .cv-field input, .cargo-volume-page .cv-field select { height: 37px; padding: 6px 10px; color: #2c3e50; background: #fff; border: 1px solid #d7e0e9; border-radius: 5px; font-size: 14px; min-width: 155px; }
+    .cargo-volume-page .cv-submit { height: 37px; padding: 0 20px; color: #fff; background: #2ecc71; border: 0; border-radius: 5px; cursor: pointer; font-weight: 700; }
+    .cargo-volume-page .cv-submit:hover { background: #27ae60; }
+    .cargo-volume-page .cv-submit:disabled { cursor: wait; opacity: .75; }
+    .cargo-volume-page .cv-main { padding: 20px; }
+    .cargo-volume-page .cv-error { padding: 12px 16px; margin-bottom: 16px; border: 1px solid #f5c2c7; border-radius: 6px; background: #fff1f1; color: #b42318; }
+    .cargo-volume-page .cv-totals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-bottom: 18px; }
+    .cargo-volume-page .cv-stat { padding: 15px 20px; border: 1px solid #e8edf3; border-left: 4px solid #3498db; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.04); }
+    .cargo-volume-page .cv-stat:nth-child(2) { border-left-color: #2ecc71; }
+    .cargo-volume-page .cv-stat:nth-child(3) { border-left-color: #f39c12; }
+    .cargo-volume-page .cv-stat-label { color: #718096; font-size: 13px; }
+    .cargo-volume-page .cv-stat-value { display: block; margin-top: 5px; font-size: 25px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .cargo-volume-page .cv-stat-value small { font-size: 12px; font-weight: 500; color: #718096; }
+    .cargo-volume-page .cv-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 13px 15px; background: #f8f9fa; border: 1px solid #e5eaf0; border-radius: 7px 7px 0 0; }
+    .cargo-volume-page .cv-switch { display: flex; gap: 7px; flex-wrap: wrap; }
+    .cargo-volume-page .cv-switch button { padding: 8px 15px; border: 1px solid #d5deea; border-radius: 5px; background: #fff; color: #4a5568; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .cargo-volume-page .cv-switch button.active { border-color: #3498db; background: #3498db; color: #fff; }
+    .cargo-volume-page .cv-count { color: #718096; font-size: 12px; }
+    .cargo-volume-page .cv-table-wrap { max-height: 66vh; overflow: auto; border: 1px solid #e5eaf0; border-top: 0; }
+    .cargo-volume-page .cv-table { width: 100%; margin: 0; border-collapse: collapse; font-size: 14px; }
+    .cargo-volume-page .cv-table thead { position: sticky; top: 0; z-index: 2; }
+    .cargo-volume-page .cv-table th { background: #34495e; color: #fff; font-weight: 600; text-align: left; white-space: nowrap; }
+    .cargo-volume-page .cv-table th, .cargo-volume-page .cv-table td { padding: 11px 16px; border-bottom: 1px solid #e8edf3; vertical-align: middle; }
+    .cargo-volume-page .cv-table .cv-column-filters th { padding: 7px 10px; background: #f3f6fa; border-bottom: 2px solid #dce3eb; }
+    .cargo-volume-page .cv-column-filters input { width: 100%; min-width: 120px; height: 34px; padding: 6px 9px; border: 1px solid #d5deea; border-radius: 5px; color: #2c3e50; background: #fff; font-size: 13px; }
+    .cargo-volume-page .cv-table .cv-number { text-align: right; font-variant-numeric: tabular-nums; min-width: 145px; white-space: nowrap; }
+    .cargo-volume-page .cv-table .cv-shipped { color: #219653; font-weight: 600; }
+    .cargo-volume-page .cv-table .cv-unshipped { color: #b7791f; }
+    .cargo-volume-page .cv-table tr.cv-data-row:nth-child(even) { background: #fafbfd; }
+    .cargo-volume-page .cv-table tr.cv-data-row:hover { background: #eff7ff; }
+    .cargo-volume-page .cv-table .cv-group-start td { border-top: 2px solid #d5deea; }
+    .cargo-volume-page .cv-table .cv-customer-cell { min-width: 180px; width: 20%; text-align: center; background: #f5f7fa; border-right: 2px solid #dce3eb; }
+    .cargo-volume-page .cv-customer-name { display: block; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+    .cargo-volume-page .cv-customer-total { display: block; margin-top: 6px; color: #718096; font-size: 12px; font-weight: 400; }
+    .cargo-volume-page .cv-customer-toggle { border: 0; background: transparent; color: #2c3e50; padding: 4px; font: inherit; font-weight: 700; cursor: pointer; }
+    .cargo-volume-page .cv-customer-toggle:hover { color: #2980b9; }
+    .cargo-volume-page .cv-filter-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 12px 15px; background: #fff; border: 1px solid #e5eaf0; border-top: 0; }
+    .cargo-volume-page .cv-filter-bar label { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; }
+    .cargo-volume-page .cv-filter-bar input[type="checkbox"] { width: 16px; height: 16px; }
+    .cargo-volume-page .cv-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .cargo-volume-page .cv-small-button { padding: 7px 12px; background: #fff; border: 1px solid #d5deea; color: #4a5568; border-radius: 5px; font-size: 13px; cursor: pointer; }
+    .cargo-volume-page .cv-export { background: #27ae60; border-color: #27ae60; color: #fff; font-weight: 600; }
+    .cargo-volume-page .cv-export:disabled { opacity: .6; cursor: default; }
+    .cargo-volume-page .cv-export-message { margin-top: 10px; padding: 9px 12px; background: #eef6ff; border-radius: 5px; font-size: 13px; color: #345579; }
+    .cargo-volume-page .cv-chart-panel { --cv-share-width: 360px; padding: 18px 20px; border: 1px solid #e5eaf0; border-top: 0; background: #fbfcfe; }
+    .cargo-volume-page .cv-chart-panel[data-share-count="2"] { --cv-share-width: 736px; }
+    .cargo-volume-page .cv-chart-panel[data-share-count="3"] { --cv-share-width: 1112px; }
+    .cargo-volume-page .cv-chart-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: calc(384px + var(--cv-share-width)); }
+    .cargo-volume-page .cv-chart-title { margin: 0; font-size: 17px; font-weight: 700; color: #2c3e50; }
+    .cargo-volume-page .cv-chart-description { margin: 5px 0 0; color: #718096; font-size: 12px; }
+    .cargo-volume-page .cv-chart-period { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 13px; }
+    .cargo-volume-page .cv-chart-period select { padding: 7px 10px; border: 1px solid #d5deea; border-radius: 5px; color: #2c3e50; background: #fff; }
+    .cargo-volume-page .cv-chart-body { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, var(--cv-share-width)); align-items: start; gap: 24px; max-width: calc(384px + var(--cv-share-width)); margin-top: 12px; }
+    .cargo-volume-page .cv-pie { display: block; width: 100%; max-width: 360px; margin: auto; }
+    .cargo-volume-page .cv-pie-slice { cursor: help; }
+    .cargo-volume-page .cv-pie-slice:hover, .cargo-volume-page .cv-pie-slice:focus { opacity: .75; outline: none; }
+    .cargo-volume-page .cv-pie-name { fill: #fff; font-size: 9px; font-weight: 700; paint-order: stroke; stroke: rgba(30,45,65,.4); stroke-width: 2px; pointer-events: none; }
+    .cargo-volume-page .cv-pie-callout { fill: #425875; font-size: 9px; font-weight: 600; pointer-events: none; }
+    .cargo-volume-page .cv-share-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; gap: 16px; min-width: 0; max-width: var(--cv-share-width); }
+    .cargo-volume-page .cv-share-wrap { width: 100%; overflow-x: auto; border: 1px solid #e5eaf0; border-radius: 6px; background: #fff; }
+    .cargo-volume-page .cv-share-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .cargo-volume-page .cv-share-table th { position: sticky; top: 0; background: #eaf0f7; color: #425875; text-align: left; }
+    .cargo-volume-page .cv-share-table th, .cargo-volume-page .cv-share-table td { padding: 9px 12px; border-bottom: 1px solid #edf1f6; }
+    .cargo-volume-page .cv-share-table td:first-child { overflow-wrap: anywhere; }
+    .cargo-volume-page .cv-share-table .cv-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .cargo-volume-page .cv-share-table tbody tr:hover { background: #f4f8fd; }
+    .cargo-volume-page .cv-share-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; }
+    .cargo-volume-page .cv-chart-note { margin: 8px 0 0; color: #718096; font-size: 12px; text-align: center; }
+    .cargo-volume-page .cv-chart-empty { margin: 14px 0 0; padding: 18px; border-radius: 6px; background: #eef3f9; color: #718096; text-align: center; font-size: 13px; }
+    .cargo-volume-page .cv-customer-list { min-width: 220px; max-width: 600px; line-height: 1.7; overflow-wrap: anywhere; }
+    .cargo-volume-page .cv-table tfoot td { position: sticky; bottom: 0; background: #eaf0f7; font-weight: 700; border-top: 2px solid #cad6e4; }
+    .cargo-volume-page .cv-empty { padding: 55px 20px !important; text-align: center; color: #8290a1; }
+    .cargo-volume-page .cv-note { margin-top: 12px; font-size: 12px; color: #718096; line-height: 1.8; }
+    @media (max-width: 1100px) {
+        .cargo-volume-page .cv-chart-body { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 900px) {
+        .cargo-volume-page { margin: 10px; }
+        .cargo-volume-page .cv-header { padding: 18px; }
+        .cargo-volume-page .cv-form { width: 100%; }
+        .cargo-volume-page .cv-main { padding: 12px; }
+        .cargo-volume-page .cv-totals { gap: 8px; }
+        .cargo-volume-page .cv-stat { padding: 12px; }
+        .cargo-volume-page .cv-stat-value { font-size: 20px; }
+        .cargo-volume-page .cv-chart-body { grid-template-columns: 1fr; gap: 12px; }
+        .cargo-volume-page .cv-chart-panel { padding: 15px; }
+        .cargo-volume-page .cv-share-wrap { margin: 0 auto; }
+    }
+    @media (max-width: 640px) {
+        .cargo-volume-page .cv-share-tables { grid-template-columns: 1fr; max-width: 360px; margin: 0 auto; }
+    }
+</style>
+<div class="cargo-volume-page">
+    <div class="cv-header">
+        <div>
+            <h2 class="cv-title"><i class="fas fa-boxes"></i>货量汇总{% if warehouse %} - {{ warehouse }}{% endif %}</h2>
+            <p class="cv-subtitle">按 ETA 查询货量，查看客户、目的地及已出库货量</p>
+        </div>
+        <form method="get" action="{% url 'cargo_volume_summary' %}" class="cv-form" id="cargo-volume-form">
+            <input type="hidden" name="search" value="1">
+            <input type="hidden" name="group_by" id="cv-group-by" value="{{ group_by }}">
+            <input type="hidden" name="customer_keyword" id="cv-customer-search" value="{{ customer_keyword }}">
+            <input type="hidden" name="destination_keyword" id="cv-destination-search" value="{{ destination_keyword }}">
+            <div class="cv-field">
+                <label for="cv-warehouse">仓库 <span aria-hidden="true">*</span></label>
+                <select id="cv-warehouse" name="warehouse" required>
+                    <option value="">请选择仓库</option>
+                    {% for option in warehouse_options %}<option value="{{ option }}" {% if option == warehouse %}selected{% endif %}>{{ option }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="cv-field"><label for="cv-start-date">开始时间（ETA）</label><input type="date" id="cv-start-date" name="start_date" value="{{ start_date }}"></div>
+            <div class="cv-field"><label for="cv-end-date">结束时间（ETA）</label><input type="date" id="cv-end-date" name="end_date" value="{{ end_date }}"></div>
+            <button type="submit" class="cv-submit"><i class="fas fa-check"></i> 查询</button>
+        </form>
+    </div>
+    <div class="cv-main">
+        {% for error in errors %}<div class="cv-error" role="alert">{{ error }}</div>{% endfor %}
+        <div class="cv-totals">
+            <div class="cv-stat"><span class="cv-stat-label">总货量</span><strong class="cv-stat-value"><span data-cv-total="total_cbm">{{ totals.total_cbm|floatformat:3 }}</span> <small>CBM</small></strong></div>
+            <div class="cv-stat"><span class="cv-stat-label">已出库货量</span><strong class="cv-stat-value"><span data-cv-total="shipped_cbm">{{ totals.shipped_cbm|floatformat:3 }}</span> <small>CBM</small></strong></div>
+            <div class="cv-stat"><span class="cv-stat-label">未出库货量</span><strong class="cv-stat-value"><span data-cv-total="unshipped_cbm">{{ totals.unshipped_cbm|floatformat:3 }}</span> <small>CBM</small></strong></div>
+        </div>
+        <div class="cv-toolbar">
+            <div class="cv-switch" aria-label="分组方式">
+                <button type="button" data-cv-view="customer" class="{% if group_by == 'customer' %}active{% endif %}" aria-pressed="{% if group_by == 'customer' %}true{% else %}false{% endif %}">客户 → 目的地</button>
+                <button type="button" data-cv-view="destination" class="{% if group_by == 'destination' %}active{% endif %}" aria-pressed="{% if group_by == 'destination' %}true{% else %}false{% endif %}">按目的地汇总</button>
+            </div>
+            <div class="cv-actions">
+                <button type="button" class="cv-small-button" id="cv-collapse-all">全部折叠</button>
+                <button type="button" class="cv-small-button" id="cv-expand-all">全部展开</button>
+                <button type="button" class="cv-small-button cv-export" id="cv-export" {% if not has_searched or errors %}disabled{% endif %}>导出 Excel</button>
+            </div>
+        </div>
+        <div class="cv-filter-bar">
+            <label for="cv-only-unshipped"><input type="checkbox" id="cv-only-unshipped" name="only_unshipped" value="1" form="cargo-volume-form" {% if only_unshipped %}checked{% endif %}>只看仍有未出库货量的分组</label>
+            <button type="button" class="cv-small-button" id="cv-reset-filters">清空筛选</button>
+            <span class="cv-count" id="cv-result-count">{{ totals.customer_count }} 个客户 · {{ totals.destination_count }} 个目的地 · {{ totals.packinglist_count }} 条装箱单记录</span>
+        </div>
+        <div class="cv-table-wrap" data-cv-panel="customer" {% if group_by != 'customer' %}hidden{% endif %}>
+            <table class="cv-table">
+                <thead>
+                    <tr><th>客户</th><th>目的地</th><th class="cv-number">总 CBM</th><th class="cv-number">已出库 CBM</th><th class="cv-number">未出库 CBM</th></tr>
+                    <tr class="cv-column-filters">
+                        <th><input type="search" data-cv-filter="customer" form="cargo-volume-form" value="{{ customer_keyword }}" placeholder="搜索客户" aria-label="搜索客户" autocomplete="off"></th>
+                        <th><input type="search" data-cv-filter="destination" form="cargo-volume-form" value="{{ destination_keyword }}" placeholder="搜索目的地" aria-label="搜索目的地" autocomplete="off"></th>
+                        <th colspan="3"></th>
+                    </tr>
+                </thead>
+                <tbody id="cv-customer-body">
+                    {% for customer in customer_groups %}
+                        {% for row in customer.destinations %}
+                        <tr class="cv-data-row{% if forloop.first %} cv-group-start{% endif %}">
+                            {% if forloop.first %}
+                            <td class="cv-customer-cell" rowspan="{{ customer.destinations|length }}">
+                                <span class="cv-customer-name">{{ customer.customer_name }}</span>
+                                <small class="cv-customer-total">总计 {{ customer.total_cbm|floatformat:3 }} CBM</small>
+                            </td>
+                            {% endif %}
+                            <td>{{ row.destination }}</td><td class="cv-number">{{ row.total_cbm|floatformat:3 }}</td><td class="cv-number cv-shipped">{{ row.shipped_cbm|floatformat:3 }}</td><td class="cv-number cv-unshipped">{{ row.unshipped_cbm|floatformat:3 }}</td>
+                        </tr>
+                        {% endfor %}
+                    {% empty %}
+                    <tr><td colspan="5" class="cv-empty">{% if errors %}请调整查询条件后重试。{% elif has_searched %}当前仓库及 ETA 范围内暂无货量数据。{% else %}请选择仓库并点击查询，查看货量汇总。{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot data-cv-footer {% if not customer_groups %}hidden{% endif %}><tr><td colspan="2">合计</td><td class="cv-number" data-cv-total="total_cbm">{{ totals.total_cbm|floatformat:3 }}</td><td class="cv-number" data-cv-total="shipped_cbm">{{ totals.shipped_cbm|floatformat:3 }}</td><td class="cv-number" data-cv-total="unshipped_cbm">{{ totals.unshipped_cbm|floatformat:3 }}</td></tr></tfoot>
+            </table>
+        </div>
+        <section class="cv-chart-panel" id="cv-chart-panel" data-cv-panel="destination" aria-labelledby="cv-chart-title" {% if group_by != 'destination' %}hidden{% endif %}>
+            <div class="cv-chart-header">
+                <div><h3 class="cv-chart-title" id="cv-chart-title">目的地 CBM 占比</h3><p class="cv-chart-description">仓点 CBM ÷ 当前筛选结果的 CBM 合计，按货量从大到小排列。</p></div>
+                <label class="cv-chart-period" for="cv-chart-period">统计时段
+                    <select id="cv-chart-period"><option value="">整个查询时段</option>{% for month in month_columns %}<option value="{{ month.key }}">{{ month.label }}</option>{% endfor %}</select>
+                </label>
+            </div>
+            <div class="cv-chart-body" id="cv-chart-body" hidden>
+                <div><svg class="cv-pie" id="cv-destination-pie" viewBox="-40 -15 360 310" role="img" aria-label="目的地 CBM 占比"></svg><p class="cv-chart-note" id="cv-chart-note"></p></div>
+                <div class="cv-share-tables">
+                    <div class="cv-share-wrap" id="cv-share-first" hidden><table class="cv-share-table"><thead><tr><th>目的地</th><th class="cv-number">总 CBM</th><th class="cv-number">占比</th></tr></thead><tbody id="cv-share-body"></tbody></table></div>
+                    <div class="cv-share-wrap" id="cv-share-second" hidden><table class="cv-share-table"><thead><tr><th>目的地</th><th class="cv-number">总 CBM</th><th class="cv-number">占比</th></tr></thead><tbody id="cv-share-body-second"></tbody></table></div>
+                    <div class="cv-share-wrap" id="cv-share-third" hidden><table class="cv-share-table"><thead><tr><th>目的地</th><th class="cv-number">总 CBM</th><th class="cv-number">占比</th></tr></thead><tbody id="cv-share-body-third"></tbody></table></div>
+                </div>
+            </div>
+            <p class="cv-chart-empty" id="cv-chart-empty">查询后查看各目的地的 CBM 占比。</p>
+        </section>
+        <div class="cv-table-wrap" data-cv-panel="destination" {% if group_by != 'destination' %}hidden{% endif %}>
+            <table class="cv-table">
+                <thead>
+                    <tr><th>目的地</th><th>客户</th><th class="cv-number">总 CBM</th><th class="cv-number">已出库 CBM</th><th class="cv-number">未出库 CBM</th>{% for month in month_columns %}<th class="cv-number">{{ month.label }}</th>{% endfor %}</tr>
+                    <tr class="cv-column-filters">
+                        <th><input type="search" data-cv-filter="destination" form="cargo-volume-form" value="{{ destination_keyword }}" placeholder="搜索目的地" aria-label="搜索目的地" autocomplete="off"></th>
+                        <th><input type="search" data-cv-filter="customer" form="cargo-volume-form" value="{{ customer_keyword }}" placeholder="搜索客户" aria-label="搜索客户" autocomplete="off"></th>
+                        <th colspan="{{ month_columns|length|add:3 }}"></th>
+                    </tr>
+                </thead>
+                <tbody id="cv-destination-body">
+                    {% for row in destination_rows %}
+                    <tr class="cv-data-row"><td>{{ row.destination }}</td><td class="cv-customer-list">{{ row.customer_names }}</td><td class="cv-number">{{ row.total_cbm|floatformat:3 }}</td><td class="cv-number cv-shipped">{{ row.shipped_cbm|floatformat:3 }}</td><td class="cv-number cv-unshipped">{{ row.unshipped_cbm|floatformat:3 }}</td>{% for value in row.monthly_values %}<td class="cv-number">{{ value|floatformat:3 }}</td>{% endfor %}</tr>
+                    {% empty %}
+                    <tr><td colspan="{{ destination_colspan }}" class="cv-empty">{% if errors %}请调整查询条件后重试。{% elif has_searched %}当前仓库及 ETA 范围内暂无货量数据。{% else %}请选择仓库并点击查询，查看货量汇总。{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot data-cv-footer {% if not destination_rows %}hidden{% endif %}><tr><td colspan="2">合计</td><td class="cv-number" data-cv-total="total_cbm">{{ totals.total_cbm|floatformat:3 }}</td><td class="cv-number" data-cv-total="shipped_cbm">{{ totals.shipped_cbm|floatformat:3 }}</td><td class="cv-number" data-cv-total="unshipped_cbm">{{ totals.unshipped_cbm|floatformat:3 }}</td>{% for value in totals.monthly_values %}<td class="cv-number" data-cv-month-total="{{ forloop.counter0 }}">{{ value|floatformat:3 }}</td>{% endfor %}</tr></tfoot>
+            </table>
+        </div>
+        <div class="cv-export-message" id="cv-export-message" role="status" hidden></div>
+        <div class="cv-note">不填写时间时，默认查询今天前两个月至后两个月；结束时间包含当天全天。仓库按提柜目的仓筛选。已出库货量统计已填写出库时间的装箱单，未出库货量 = 总货量 − 已出库货量。</div>
+        <div class="cv-note">未出库筛选按“客户 + 目的地”分组判断，保留组内已出库数值以便对照。导出跟随当前查询范围及筛选条件，客户折叠不影响统计和导出。</div>
+        <div class="cv-note">目的地汇总的月度列按 ETA 所属月份统计，仅包含当前查询时间范围内的数据。</div>
+    </div>
+</div>
+{{ all_rows|json_script:"cv-summary-data" }}
+{{ query_scope|json_script:"cv-query-scope" }}
+<script>
+(() => {
+    const root = document.querySelector('.cargo-volume-page');
+    if (!root) return;
+    const sourceRows = JSON.parse(document.getElementById('cv-summary-data').textContent);
+    const scope = JSON.parse(document.getElementById('cv-query-scope').textContent);
+    const monthColumns = scope.months || [];
+    const customerInput = root.querySelector('#cv-customer-search');
+    const destinationInput = root.querySelector('#cv-destination-search');
+    const columnInputs = [...root.querySelectorAll('[data-cv-filter]')];
+    const onlyUnshipped = root.querySelector('#cv-only-unshipped');
+    const customerBody = root.querySelector('#cv-customer-body');
+    const destinationBody = root.querySelector('#cv-destination-body');
+    const groupInput = root.querySelector('#cv-group-by');
+    const exportButton = root.querySelector('#cv-export');
+    const exportMessage = root.querySelector('#cv-export-message');
+    const chartPeriod = root.querySelector('#cv-chart-period');
+    const pie = root.querySelector('#cv-destination-pie');
+    const chartPanel = root.querySelector('#cv-chart-panel');
+    const shareGroups = [
+        {body: root.querySelector('#cv-share-body'), wrapper: root.querySelector('#cv-share-first')},
+        {body: root.querySelector('#cv-share-body-second'), wrapper: root.querySelector('#cv-share-second')},
+        {body: root.querySelector('#cv-share-body-third'), wrapper: root.querySelector('#cv-share-third')},
+    ];
+    const collapsedCustomers = new Set();
+    let currentCustomers = [];
+    let currentDestinations = [];
+    let filterTimer;
+    const amountKeys = ['total_cbm', 'shipped_cbm', 'unshipped_cbm'];
+    const number = value => Number(value || 0);
+    const format = value => number(value).toFixed(3);
+    const compareText = (a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0;
+    const compareRows = (name) => (a, b) => b.total_cbm - a.total_cbm || compareText(a[name], b[name]);
+    function element(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function appendAmounts(tr, row) {
+        amountKeys.forEach((key, index) => {
+            tr.appendChild(element('td', 'cv-number' + (index === 1 ? ' cv-shipped' : index === 2 ? ' cv-unshipped' : ''), format(row[key])));
+        });
+    }
+    function svgElement(tag, attributes, text) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, String(value)));
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function renderDestinationChart() {
+        const month = chartPeriod.value;
+        const rows = currentDestinations.map(row => ({destination: row.destination, value: number(month ? row.monthly_cbm[month] : row.total_cbm)}))
+            .sort((a, b) => b.value - a.value || compareText(a.destination, b.destination));
+        const total = rows.reduce((sum, row) => sum + row.value, 0);
+        const invalid = rows.some(row => !Number.isFinite(row.value) || row.value < 0) || !Number.isFinite(total);
+        const hasData = !invalid && total > 0;
+        const empty = root.querySelector('#cv-chart-empty');
+        root.querySelector('#cv-chart-body').hidden = !hasData;
+        empty.hidden = hasData;
+        empty.textContent = invalid ? '存在无效或负数 CBM，请核对货量数据后查看占比。' : '当前筛选结果在所选时段内暂无可绘制的 CBM。';
+        pie.replaceChildren();
+        shareGroups.forEach(group => { group.body.replaceChildren(); group.wrapper.hidden = true; });
+        chartPanel.dataset.shareCount = '1';
+        if (!hasData) return;
+        const percentage = value => value > 0 && value / total * 100 < .01 ? '<0.01%' : (value / total * 100).toFixed(2) + '%';
+        const colors = ['#2878d4', '#10a37f', '#e89a16', '#e25858', '#8b5cf6', '#089fb5', '#d64d91', '#75a923', '#6366c8', '#147d82'];
+        const otherColor = '#94a3b8';
+        const positiveRows = rows.filter(row => row.value > 0);
+        const slices = positiveRows.slice(0, 10).map((row, index) => ({...row, color: colors[index]}));
+        const remainder = positiveRows.slice(10);
+        if (remainder.length) slices.push({destination: '其他（' + remainder.length + ' 个仓点）', value: remainder.reduce((sum, row) => sum + row.value, 0), color: otherColor, other: true});
+        const colorByDestination = new Map(slices.slice(0, 10).map(row => [row.destination, row.color]));
+        const circumference = 2 * Math.PI * 92;
+        const periodName = month ? month : '整个查询时段';
+        pie.setAttribute('aria-label', periodName + '目的地 CBM 占比，合计 ' + format(total) + ' CBM，明细见右侧表格');
+        let offset = 0;
+        const labels = [];
+        const callouts = [];
+        slices.forEach(row => {
+            const fraction = row.value / total;
+            const hoverLabel = format(row.value) + ' CBM，占 ' + percentage(row.value);
+            const slice = svgElement('circle', {cx: 140, cy: 140, r: 92, fill: 'none', stroke: row.color, 'stroke-width': 48,
+                'stroke-dasharray': (fraction * circumference) + ' ' + circumference, 'stroke-dashoffset': -offset * circumference,
+                transform: 'rotate(-90 140 140)', class: 'cv-pie-slice', tabindex: 0, role: 'img', 'aria-label': row.destination + '：' + hoverLabel});
+            slice.appendChild(svgElement('title', {}, hoverLabel));
+            pie.appendChild(slice);
+            const angle = (offset + fraction / 2) * 2 * Math.PI - Math.PI / 2;
+            const name = row.other ? '其他' : row.destination;
+            const characters = Array.from(name);
+            const shortName = characters.length > 8 ? characters.slice(0, 8).join('') + '…' : name;
+            const nameWidth = Array.from(shortName).reduce((width, character) => width + (character.charCodeAt(0) > 255 ? 9 : 5), 0);
+            if (fraction >= .055 && 2 * 92 * Math.sin(Math.PI * Math.min(fraction, .5)) >= Math.max(nameWidth + 6, 32)) {
+                const x = 140 + 92 * Math.cos(angle);
+                const y = 140 + 92 * Math.sin(angle);
+                labels.push(svgElement('text', {x, y, class: 'cv-pie-name', 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'aria-hidden': 'true'}, shortName));
+            } else {
+                callouts.push({name: shortName, width: nameWidth, angle, color: row.color, left: Math.cos(angle) < 0, y: 140 + 126 * Math.sin(angle)});
+            }
+            offset += fraction;
+        });
+        [true, false].forEach(left => {
+            const side = callouts.filter(label => label.left === left).sort((a, b) => a.y - b.y);
+            side.forEach((label, index) => { label.y = Math.max(14, label.y, index ? side[index - 1].y + 16 : 14); });
+            for (let index = side.length - 1; index >= 0; index--) {
+                side[index].y = Math.min(side[index].y, index === side.length - 1 ? 266 : side[index + 1].y - 16);
+            }
+            side.forEach(label => {
+                labels.push(svgElement('polyline', {points: (140 + 116 * Math.cos(label.angle)) + ',' + (140 + 116 * Math.sin(label.angle)) + ' ' + (left ? 18 : 262) + ',' + label.y + ' ' + (left ? 10 : 270) + ',' + label.y, fill: 'none', stroke: label.color, 'stroke-width': 1, 'pointer-events': 'none', 'aria-hidden': 'true'}));
+                labels.push(svgElement('text', {x: left ? 7 : 273, y: label.y, class: 'cv-pie-callout', 'text-anchor': left ? 'end' : 'start', 'dominant-baseline': 'middle', 'aria-hidden': 'true', ...(label.width > 45 ? {textLength: 45, lengthAdjust: 'spacingAndGlyphs'} : {})}, label.name));
+            });
+        });
+        labels.forEach(label => pie.appendChild(label));
+        pie.appendChild(svgElement('text', {x: 140, y: 130, 'text-anchor': 'middle', fill: '#718096', 'font-size': 12, 'aria-hidden': 'true'}, '合计 CBM'));
+        pie.appendChild(svgElement('text', {x: 140, y: 155, 'text-anchor': 'middle', fill: '#2c3e50', 'font-size': 19, 'font-weight': 700, 'aria-hidden': 'true'}, format(total)));
+        const tableCount = Math.min(shareGroups.length, Math.ceil(rows.length / 10));
+        chartPanel.dataset.shareCount = String(tableCount);
+        const fragments = shareGroups.map(() => document.createDocumentFragment());
+        rows.forEach((row, index) => {
+            const tr = element('tr');
+            const name = element('td');
+            const swatch = element('span', 'cv-share-swatch');
+            swatch.style.backgroundColor = colorByDestination.get(row.destination) || otherColor;
+            swatch.setAttribute('aria-hidden', 'true');
+            name.appendChild(swatch);
+            name.appendChild(element('span', '', row.destination));
+            tr.appendChild(name);
+            tr.appendChild(element('td', 'cv-number', format(row.value)));
+            tr.appendChild(element('td', 'cv-number', percentage(row.value)));
+            fragments[Math.floor(index * tableCount / rows.length)].appendChild(tr);
+        });
+        shareGroups.forEach((group, index) => {
+            group.wrapper.hidden = index >= tableCount;
+            if (index < tableCount) group.body.appendChild(fragments[index]);
+        });
+        root.querySelector('#cv-chart-note').textContent = remainder.length ? '图中前 10 个仓点单独展示，其余合并为“其他”；右侧表格列出全部仓点占比。' : '鼠标悬停查看 CBM 和占比，完整目的地见右侧表格。';
+    }
+    function showEmpty(body) {
+        const tr = element('tr');
+        const td = element('td', 'cv-empty', sourceRows.length ? '没有符合筛选条件的数据。' : scope.empty_message);
+        td.colSpan = body === destinationBody ? 5 + monthColumns.length : 5;
+        tr.appendChild(td);
+        body.appendChild(tr);
+    }
+    function renderCustomers() {
+        customerBody.replaceChildren();
+        const fragment = document.createDocumentFragment();
+        currentCustomers.forEach(customer => {
+            const collapsed = collapsedCustomers.has(customer.key);
+            const rows = collapsed ? [{...customer, destination: '已折叠，共 ' + customer.rows.length + ' 个目的地'}] : customer.rows;
+            rows.forEach((row, index) => {
+                const tr = element('tr', 'cv-data-row' + (index === 0 ? ' cv-group-start' : ''));
+                if (index === 0) {
+                    const td = element('td', 'cv-customer-cell');
+                    td.rowSpan = rows.length;
+                    const toggle = element('button', 'cv-customer-toggle', (collapsed ? '▸ ' : '▾ ') + customer.customer_name);
+                    toggle.type = 'button';
+                    toggle.dataset.cvCustomerKey = customer.key;
+                    toggle.setAttribute('aria-expanded', String(!collapsed));
+                    toggle.title = collapsed ? '展开客户目的地' : '折叠客户目的地';
+                    td.appendChild(toggle);
+                    td.appendChild(element('small', 'cv-customer-total', '总计 ' + format(customer.total_cbm) + ' CBM'));
+                    tr.appendChild(td);
+                }
+                tr.appendChild(element('td', '', row.destination));
+                appendAmounts(tr, row);
+                fragment.appendChild(tr);
+            });
+        });
+        customerBody.appendChild(fragment);
+        if (!currentCustomers.length) showEmpty(customerBody);
+    }
+    function applyFilters() {
+        clearTimeout(filterTimer);
+        columnInputs.forEach(input => {
+            const value = input.dataset.cvFilter === 'customer' ? customerInput.value : destinationInput.value;
+            if (input.value !== value) input.value = value;
+        });
+        const customerTerm = customerInput.value.trim().toLowerCase();
+        const destinationTerm = destinationInput.value.trim().toLowerCase();
+        const filtered = sourceRows.filter(row => row.summary_customer_name.toLowerCase().includes(customerTerm)
+            && row.destination.toLowerCase().includes(destinationTerm)
+            && (!onlyUnshipped.checked || number(row.unshipped_cbm) > 0));
+        const customers = new Map();
+        const destinations = new Map();
+        const totals = {total_cbm: 0, shipped_cbm: 0, unshipped_cbm: 0, packinglist_count: 0, monthly_cbm: {}};
+        filtered.forEach(row => {
+            const key = String(row.summary_customer_id);
+            if (!customers.has(key)) customers.set(key, {key, customer_name: row.summary_customer_name, rows: [], total_cbm: 0, shipped_cbm: 0, unshipped_cbm: 0});
+            if (!destinations.has(row.destination)) destinations.set(row.destination, {destination: row.destination, customers: new Set(), total_cbm: 0, shipped_cbm: 0, unshipped_cbm: 0, monthly_cbm: {}});
+            const customer = customers.get(key);
+            const destination = destinations.get(row.destination);
+            customer.rows.push(row);
+            destination.customers.add(row.summary_customer_name);
+            amountKeys.forEach(amount => [customer, destination, totals].forEach(item => { item[amount] += number(row[amount]); }));
+            monthColumns.forEach(month => [destination, totals].forEach(item => {
+                item.monthly_cbm[month.key] = number(item.monthly_cbm[month.key]) + number((row.monthly_cbm || {})[month.key]);
+            }));
+            totals.packinglist_count += number(row.packinglist_count);
+        });
+        currentCustomers = [...customers.values()].sort(compareRows('customer_name'));
+        currentCustomers.forEach(customer => customer.rows.sort(compareRows('destination')));
+        renderCustomers();
+        destinationBody.replaceChildren();
+        const fragment = document.createDocumentFragment();
+        currentDestinations = [...destinations.values()].sort(compareRows('destination'));
+        currentDestinations.forEach(row => {
+            const tr = element('tr', 'cv-data-row');
+            tr.appendChild(element('td', '', row.destination));
+            tr.appendChild(element('td', 'cv-customer-list', [...row.customers].sort(compareText).join('、')));
+            appendAmounts(tr, row);
+            monthColumns.forEach(month => tr.appendChild(element('td', 'cv-number', format(row.monthly_cbm[month.key]))));
+            fragment.appendChild(tr);
+        });
+        destinationBody.appendChild(fragment);
+        if (!destinations.size) showEmpty(destinationBody);
+        root.querySelectorAll('[data-cv-total]').forEach(node => { node.textContent = format(totals[node.dataset.cvTotal]); });
+        root.querySelectorAll('[data-cv-month-total]').forEach(node => {
+            node.textContent = format(totals.monthly_cbm[monthColumns[Number(node.dataset.cvMonthTotal)].key]);
+        });
+        root.querySelectorAll('[data-cv-footer]').forEach(node => { node.hidden = !filtered.length; });
+        root.querySelector('#cv-result-count').textContent = customers.size + ' 个客户 · ' + destinations.size + ' 个目的地 · ' + totals.packinglist_count + ' 条装箱单记录';
+        renderDestinationChart();
+    }
+    columnInputs.forEach(input => input.addEventListener('input', () => {
+        const target = input.dataset.cvFilter === 'customer' ? customerInput : destinationInput;
+        target.value = input.value;
+        columnInputs.filter(other => other.dataset.cvFilter === input.dataset.cvFilter && other !== input).forEach(other => { other.value = input.value; });
+        clearTimeout(filterTimer);
+        filterTimer = setTimeout(applyFilters, 150);
+    }));
+    onlyUnshipped.addEventListener('change', applyFilters);
+    chartPeriod.addEventListener('change', applyFilters);
+    root.querySelector('#cv-reset-filters').addEventListener('click', () => {
+        customerInput.value = '';
+        destinationInput.value = '';
+        onlyUnshipped.checked = false;
+        applyFilters();
+    });
+    customerBody.addEventListener('click', event => {
+        const button = event.target.closest('[data-cv-customer-key]');
+        if (!button) return;
+        const key = button.dataset.cvCustomerKey;
+        if (collapsedCustomers.has(key)) collapsedCustomers.delete(key); else collapsedCustomers.add(key);
+        renderCustomers();
+    });
+    root.querySelector('#cv-collapse-all').addEventListener('click', () => {
+        currentCustomers.forEach(customer => collapsedCustomers.add(customer.key));
+        renderCustomers();
+    });
+    root.querySelector('#cv-expand-all').addEventListener('click', () => {
+        collapsedCustomers.clear();
+        renderCustomers();
+    });
+    function updateGroupControls(mode) {
+        root.querySelector('#cv-collapse-all').hidden = mode !== 'customer';
+        root.querySelector('#cv-expand-all').hidden = mode !== 'customer';
+    }
+    root.querySelectorAll('[data-cv-view]').forEach(button => {
+        button.addEventListener('click', () => {
+            const mode = button.dataset.cvView;
+            groupInput.value = mode;
+            root.querySelectorAll('[data-cv-view]').forEach(item => {
+                const active = item.dataset.cvView === mode;
+                item.classList.toggle('active', active);
+                item.setAttribute('aria-pressed', String(active));
+            });
+            root.querySelectorAll('[data-cv-panel]').forEach(panel => {
+                panel.hidden = panel.dataset.cvPanel !== mode;
+            });
+            updateGroupControls(mode);
+        });
+    });
+    updateGroupControls(groupInput.value);
+    applyFilters();
+    exportButton.addEventListener('click', async () => {
+        if (!scope.can_export || exportButton.disabled) return;
+        applyFilters();
+        exportButton.disabled = true;
+        exportButton.textContent = '导出中…';
+        exportMessage.hidden = false;
+        exportMessage.textContent = '正在生成 Excel，请稍候…';
+        try {
+            const url = new URL(root.querySelector('#cargo-volume-form').action, window.location.href);
+            const params = {search: '1', export: '1', warehouse: scope.warehouse, start_date: scope.start_date, end_date: scope.end_date,
+                group_by: groupInput.value, customer_keyword: customerInput.value.trim(), destination_keyword: destinationInput.value.trim(), only_unshipped: onlyUnshipped.checked ? '1' : '0'};
+            Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+            const response = await fetch(url, {credentials: 'same-origin'});
+            const contentType = response.headers.get('Content-Type') || '';
+            if (!response.ok) {
+                const data = contentType.includes('application/json') ? await response.json() : null;
+                throw new Error(data && data.error ? data.error : '导出失败（HTTP ' + response.status + '）');
+            }
+            if (!contentType.includes('spreadsheetml.sheet')) throw new Error('未收到 Excel 文件，请确认登录状态并刷新页面后重试。');
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            const disposition = response.headers.get('Content-Disposition') || '';
+            const encodedName = disposition.match(/filename\*=utf-8''([^;]+)/i);
+            link.download = encodedName ? decodeURIComponent(encodedName[1]) : '货量汇总.xlsx';
+            link.href = objectUrl;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+            exportMessage.textContent = 'Excel 已生成，已交给浏览器下载。';
+            exportButton.textContent = '已生成，再次导出';
+        } catch (error) {
+            exportMessage.textContent = error.message || '导出失败，请重试。';
+            exportButton.textContent = '重新导出';
+        } finally {
+            exportButton.disabled = false;
+        }
+    });
+    root.querySelector('#cargo-volume-form').addEventListener('submit', event => {
+        const button = event.currentTarget.querySelector('button[type="submit"]');
+        button.disabled = true;
+        button.textContent = '查询中…';
+    });
+})();
+</script>
+{% endblock %}
