@@ -642,6 +642,7 @@ class PrePortDash(View):
         start_value = request.GET.get("start_date", "").strip() or (today - relativedelta(months=2)).isoformat()
         end_value = request.GET.get("end_date", "").strip() or (today + relativedelta(months=2)).isoformat()
         warehouse = request.GET.get("warehouse", "NJ-07001").strip()
+        delivery_type = request.GET.get("delivery_type", "all").strip() or "all"
         group_by = request.GET.get("group_by", "customer")
         if group_by not in ("customer", "destination"):
             group_by = "customer"
@@ -658,6 +659,7 @@ class PrePortDash(View):
         context = {
             "warehouse_options": warehouse_options,
             "warehouse": warehouse,
+            "delivery_type": delivery_type,
             "start_date": start_value,
             "end_date": end_value,
             "group_by": group_by,
@@ -676,6 +678,8 @@ class PrePortDash(View):
         if has_searched:
             if not warehouse or warehouse not in warehouse_options:
                 context["errors"].append("请选择有效的仓库后再查询。")
+            if delivery_type not in ("all", "public", "other"):
+                context["errors"].append("请选择有效的仓点类型：全选、公仓或私仓。")
             try:
                 start_date = date.fromisoformat(start_value)
                 end_date = date.fromisoformat(end_value)
@@ -685,7 +689,7 @@ class PrePortDash(View):
                 context["errors"].append("日期格式不正确，请使用日期选择框填写开始时间和结束时间。")
             if not context["errors"]:
                 month_columns = self._cargo_volume_month_columns(start_date, end_date)
-                all_summary = self._cargo_volume_summarize(self._cargo_volume_query_rows(warehouse, start_date, end_date))
+                all_summary = self._cargo_volume_summarize(self._cargo_volume_query_rows(warehouse, start_date, end_date, delivery_type))
                 all_rows = all_summary["summary_rows"]
                 context["customer_options"] = [
                     {"key": str(customer["customer_id"]) if customer["customer_id"] is not None else "none",
@@ -703,6 +707,7 @@ class PrePortDash(View):
             return JsonResponse({"error": "；".join(context["errors"])}, status=400)
         context["query_scope"] = {
             "warehouse": warehouse, "start_date": start_value, "end_date": end_value,
+            "delivery_type": delivery_type,
             "months": context["month_columns"],
             "can_export": has_searched and not context["errors"],
             "empty_message": "请调整查询条件后重试。" if context["errors"] else (
@@ -722,7 +727,7 @@ class PrePortDash(View):
             month += relativedelta(months=1)
         return columns
 
-    def _cargo_volume_packing_lists(self, warehouse, start_date, end_date):
+    def _cargo_volume_packing_lists(self, warehouse, start_date, end_date, delivery_type="all"):
         # 按项目默认时区解释 ETA 日期，包含结束日期的全天。
         tz = timezone.get_default_timezone()
         start_at = timezone.make_aware(datetime.combine(start_date, time.min), tz)
@@ -735,18 +740,20 @@ class PrePortDash(View):
             vessel_id__vessel_eta__gte=start_at,
             vessel_id__vessel_eta__lte=end_at,
         ).order_by("pk")
+        packing_lists = PackingList.objects.filter(Exists(orders))
+        if delivery_type != "all":
+            packing_lists = packing_lists.filter(delivery_type=delivery_type)
         return (
-            PackingList.objects.filter(Exists(orders))
-            .annotate(
+            packing_lists.annotate(
                 summary_customer_id=Subquery(orders.values("customer_name_id")[:1]),
                 summary_customer_name=Subquery(orders.values("customer_name__zem_name")[:1]),
                 summary_eta=Subquery(orders.values("vessel_id__vessel_eta")[:1]),
             )
         )
 
-    def _cargo_volume_query_rows(self, warehouse, start_date, end_date):
+    def _cargo_volume_query_rows(self, warehouse, start_date, end_date, delivery_type="all"):
         return list(
-            self._cargo_volume_packing_lists(warehouse, start_date, end_date)
+            self._cargo_volume_packing_lists(warehouse, start_date, end_date, delivery_type)
             .annotate(summary_month=TruncMonth("summary_eta", tzinfo=timezone.get_default_timezone()))
             .values("summary_customer_id", "summary_customer_name", "destination", "summary_month")
             .annotate(
@@ -900,7 +907,7 @@ class PrePortDash(View):
         selected = {(row["summary_customer_id"], row["destination"]) for row in filtered_rows}
         detail_count = 1
         if selected:
-            details = self._cargo_volume_packing_lists(warehouse, start_date, end_date).values(
+            details = self._cargo_volume_packing_lists(warehouse, start_date, end_date, context["delivery_type"]).values(
                 "pk", "summary_customer_id", "summary_customer_name", "summary_eta",
                 "container_number__container_number", "destination", "cbm", "delivery_method", "delivery_type",
                 "shipping_mark", "fba_id", "ref_id", "shipment_batch_number__shipment_batch_number", "shipment_batch_number__shipped_at",
