@@ -124,10 +124,11 @@
         color: #2d3748;
         background: rgba(99, 179, 237, 0.12);
     }
-    .zem-secondary-tab.active {
+    .zem-secondary-tab.active, .zem-tertiary-btn.active {
         color: #2c5282;
-        background: #ebf8ff;
-        font-weight: 500;
+        background: #dbeafe;
+        box-shadow: inset 0 -2px 0 #4299e1;
+        font-weight: 600;
     }
     .zem-secondary-separator {
         width: 1px;
@@ -202,6 +203,11 @@
         background: #ebf8ff;
         color: #2c5282;
     }
+    .zem-tertiary-menu a.active {
+        background: #dbeafe;
+        color: #2c5282;
+        font-weight: 600;
+    }
     .zem-tertiary-menu .zem-tertiary-separator {
         height: 1px;
         background: #edf2f7;
@@ -215,6 +221,7 @@
         text-transform: uppercase;
         letter-spacing: 0.6px;
     }
+    .zem-tertiary-menu .zem-sub-group.active { color: #2c5282; }
     .zem-chevron {
         font-size: 0.55rem;
         transition: transform 0.15s;
@@ -653,6 +660,7 @@
     // Build primary tabs
     const primaryContainer = document.getElementById('zemPrimaryTabs');
     const secondaryBar = document.getElementById('zemSecondaryBar');
+    if (!primaryContainer || !secondaryBar) return;
     let activePrimary = null;
 
     // Decide which tabs to show
@@ -679,32 +687,54 @@
         primaryContainer.appendChild(el);
     });
 
-    // URL matching to find active tab
-    function findActiveTab() {
-        const currentPath = window.location.pathname;
-        const currentSearch = window.location.search;
-        const params = new URLSearchParams(currentSearch);
-        const step = params.get('step');
-
-        for (const tab of tabsToShow) {
-            if (!tab.match) continue;
-            for (const rule of tab.match) {
-                if (rule.path && currentPath.startsWith(rule.path)) {
-                    if (rule.query) {
-                        // Check required query params
-                        const qParams = new URLSearchParams(rule.query);
-                        let allMatch = true;
-                        for (const [k, v] of qParams) {
-                            if (params.get(k) !== v) { allMatch = false; break; }
-                        }
-                        if (allMatch) return tab.id;
-                    } else {
-                        return tab.id;
-                    }
-                }
+    // Prefer the most specific path/query match; unrelated search filters are ignored.
+    function navigationMatchScore(href, currentUrl) {
+        if (!href) return -1;
+        try {
+            const target = new URL(href, window.location.origin);
+            if (target.origin !== currentUrl.origin) return -1;
+            const targetPath = target.pathname.replace(/\/+$/, '') || '/';
+            const currentPath = currentUrl.pathname.replace(/\/+$/, '') || '/';
+            const exact = targetPath === currentPath;
+            if (!exact && !currentPath.startsWith(targetPath + '/')) return -1;
+            let parameterCount = 0;
+            for (const [key, value] of target.searchParams) {
+                if (key === 'step' && value === 'all' && !currentUrl.searchParams.has(key)) continue;
+                if (currentUrl.searchParams.get(key) !== value) return -1;
+                parameterCount++;
             }
-        }
-        return null;
+            return targetPath.length * 100 + parameterCount * 10 + (exact ? 1 : 0);
+        } catch (e) { return -1; }
+    }
+
+    function tabMatchScore(tab, currentUrl) {
+        return Math.max(-1, ...(tab.match || []).filter(rule => rule.path).map(rule =>
+            navigationMatchScore(rule.path + (rule.query ? '?' + rule.query : ''), currentUrl)));
+    }
+
+    function findActiveNavigation(url) {
+        let best = null;
+        try {
+            const currentUrl = new URL(url, window.location.origin);
+            tabsToShow.forEach(tab => {
+                const ruleScore = tabMatchScore(tab, currentUrl);
+                function visit(items, parents) {
+                    items.forEach(item => {
+                        const score = navigationMatchScore(item.url, currentUrl);
+                        if (score >= 0 && (!best || score > best.score || (score === best.score && ruleScore > best.ruleScore))) {
+                            best = {tabId: tab.id, items: [...parents, item], score, ruleScore};
+                        }
+                        if (item.children) visit(item.children, [...parents, item]);
+                    });
+                }
+                visit(tab.items, []);
+            });
+        } catch (e) {}
+        return best;
+    }
+
+    function findActiveTab() {
+        return findActiveTabForUrl(window.location.href);
     }
 
     function setActivePrimary(tabId) {
@@ -729,6 +759,8 @@
     function renderSecondary(tab) {
         secondaryBar.innerHTML = '';
         secondaryBar.classList.add('visible');
+        const selection = findActiveNavigation(window.location.href);
+        const activeItems = selection && selection.tabId === tab.id ? selection.items : [];
 
         tab.items.forEach((item, idx) => {
             if (idx > 0) {
@@ -744,19 +776,17 @@
 
                 const btn = document.createElement('button');
                 btn.className = 'zem-tertiary-btn';
+                btn.type = 'button';
                 btn.innerHTML = `${item.label} <span class="zem-chevron">▾</span>`;
+                if (activeItems.includes(item)) {
+                    btn.classList.add('active');
+                    btn.setAttribute('aria-current', 'true');
+                }
                 wrap.appendChild(btn);
 
                 const menu = document.createElement('div');
                 menu.className = 'zem-tertiary-menu';
-                item.children.forEach(child => {
-                    const a = document.createElement('a');
-                    a.href = child.url;
-                    a.textContent = child.label;
-                    if (child.target) a.target = child.target;
-                    attachAjaxHandler(a);
-                    menu.appendChild(a);
-                });
+                renderMenuItems(menu, item.children, activeItems);
                 wrap.appendChild(menu);
                 secondaryBar.appendChild(wrap);
             } else {
@@ -765,9 +795,37 @@
                 a.href = item.url;
                 a.className = 'zem-secondary-tab';
                 a.textContent = item.label;
+                if (activeItems.includes(item)) {
+                    a.classList.add('active');
+                    a.setAttribute('aria-current', 'page');
+                }
                 if (item.target) a.target = item.target;
                 attachAjaxHandler(a);
                 secondaryBar.appendChild(a);
+            }
+        });
+    }
+
+    function renderMenuItems(menu, items, activeItems) {
+        items.forEach(item => {
+            if (item.children) {
+                const heading = document.createElement('div');
+                heading.className = 'zem-sub-group';
+                heading.textContent = item.label;
+                heading.classList.toggle('active', activeItems.includes(item));
+                menu.appendChild(heading);
+                renderMenuItems(menu, item.children, activeItems);
+            } else {
+                const link = document.createElement('a');
+                link.href = item.url;
+                link.textContent = item.label;
+                if (item.target) link.target = item.target;
+                if (activeItems.includes(item)) {
+                    link.classList.add('active');
+                    link.setAttribute('aria-current', 'page');
+                }
+                attachAjaxHandler(link);
+                menu.appendChild(link);
             }
         });
     }
@@ -854,7 +912,7 @@
 
             // Re-detect active tab based on new URL
             const detectedTab = findActiveTabForUrl(url);
-            if (detectedTab && detectedTab !== activePrimary) {
+            if (detectedTab) {
                 setActivePrimary(detectedTab);
             }
 
@@ -868,37 +926,23 @@
 
     // Find active tab for a given URL (without relying on window.location)
     function findActiveTabForUrl(url) {
+        const selection = findActiveNavigation(url);
+        if (selection) return selection.tabId;
         try {
-            const urlObj = new URL(url, window.location.origin);
-            const path = urlObj.pathname;
-            const params = new URLSearchParams(urlObj.search);
-
+            const currentUrl = new URL(url, window.location.origin);
+            let best = null;
             for (const tab of tabsToShow) {
-                if (!tab.match) continue;
-                for (const rule of tab.match) {
-                    if (rule.path && path.startsWith(rule.path)) {
-                        if (rule.query) {
-                            const qParams = new URLSearchParams(rule.query);
-                            let allMatch = true;
-                            for (const [k, v] of qParams) {
-                                if (params.get(k) !== v) { allMatch = false; break; }
-                            }
-                            if (allMatch) return tab.id;
-                        } else {
-                            return tab.id;
-                        }
-                    }
-                }
+                const score = tabMatchScore(tab, currentUrl);
+                if (score >= 0 && (!best || score > best.score)) best = {id: tab.id, score};
             }
+            if (best) return best.id;
         } catch(e) {}
         return null;
     }
 
     // Handle browser back/forward
     window.addEventListener('popstate', (e) => {
-        if (e.state && e.state.url) {
-            navigateTo(e.state.url, false);
-        }
+        navigateTo(window.location.href, false);
     });
 
     // Initialize: auto-detect or use stored tab
