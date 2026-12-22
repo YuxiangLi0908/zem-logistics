@@ -134,6 +134,14 @@
             </div>
             <div class="cv-field"><label for="cv-start-date">开始时间（ETA）</label><input type="date" id="cv-start-date" name="start_date" value="{{ start_date }}"></div>
             <div class="cv-field"><label for="cv-end-date">结束时间（ETA）</label><input type="date" id="cv-end-date" name="end_date" value="{{ end_date }}"></div>
+            <div class="cv-field">
+                <label for="cv-delivery-type">仓点类型</label>
+                <select id="cv-delivery-type" name="delivery_type">
+                    <option value="all" {% if delivery_type == 'all' %}selected{% endif %}>全选</option>
+                    <option value="public" {% if delivery_type == 'public' %}selected{% endif %}>公仓</option>
+                    <option value="other" {% if delivery_type == 'other' %}selected{% endif %}>私仓</option>
+                </select>
+            </div>
             <button type="submit" class="cv-submit"><i class="fas fa-check"></i> 查询</button>
         </form>
     </div>
@@ -156,7 +164,7 @@
             </div>
         </div>
         <div class="cv-customer-filter" {% if not customer_options %}hidden{% endif %}>
-            <span class="cv-customer-filter-label" title="标签货量为本次仓库及 ETA 范围内的客户总货量。">客户列表（点击筛选）</span>
+            <span class="cv-customer-filter-label" title="标签货量为本次仓库、ETA 范围及仓点类型下的客户总货量。">客户列表（点击筛选）</span>
             <div class="cv-customer-chips" role="group" aria-label="按客户筛选">
                 <button type="button" class="cv-customer-chip{% if not selected_customer_id %} active{% endif %}" data-cv-customer-filter="" aria-pressed="{% if not selected_customer_id %}true{% else %}false{% endif %}">全部客户</button>
                 {% for customer in customer_options %}
@@ -561,7 +569,7 @@
         exportMessage.textContent = '正在生成 Excel，请稍候…';
         try {
             const url = new URL(root.querySelector('#cargo-volume-form').action, window.location.href);
-            const params = {search: '1', export: '1', warehouse: scope.warehouse, start_date: scope.start_date, end_date: scope.end_date,
+            const params = {search: '1', export: '1', warehouse: scope.warehouse, start_date: scope.start_date, end_date: scope.end_date, delivery_type: scope.delivery_type || 'all',
                 group_by: groupInput.value, customer_keyword: customerInput.value.trim(), customer_id: selectedCustomerInput.value, destination_keyword: destinationInput.value.trim(), only_unshipped: onlyUnshipped.checked ? '1' : '0'};
             Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
             const response = await fetch(url, {credentials: 'same-origin'});
