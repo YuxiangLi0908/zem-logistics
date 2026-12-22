@@ -646,6 +646,7 @@ class PrePortDash(View):
         if group_by not in ("customer", "destination"):
             group_by = "customer"
         customer_keyword = request.GET.get("customer_keyword", "").strip()
+        customer_id = request.GET.get("customer_id", "").strip()
         destination_keyword = request.GET.get("destination_keyword", "").strip()
         only_unshipped = request.GET.get("only_unshipped") == "1"
         export_requested = request.GET.get("export") == "1"
@@ -661,6 +662,8 @@ class PrePortDash(View):
             "end_date": end_value,
             "group_by": group_by,
             "customer_keyword": customer_keyword,
+            "selected_customer_id": customer_id,
+            "customer_options": [],
             "destination_keyword": destination_keyword,
             "only_unshipped": only_unshipped,
             "all_rows": [],
@@ -682,8 +685,14 @@ class PrePortDash(View):
                 context["errors"].append("日期格式不正确，请使用日期选择框填写开始时间和结束时间。")
             if not context["errors"]:
                 month_columns = self._cargo_volume_month_columns(start_date, end_date)
-                all_rows = self._cargo_volume_summarize(self._cargo_volume_query_rows(warehouse, start_date, end_date))["summary_rows"]
-                filtered_rows = self._cargo_volume_filter_rows(all_rows, customer_keyword, destination_keyword, only_unshipped)
+                all_summary = self._cargo_volume_summarize(self._cargo_volume_query_rows(warehouse, start_date, end_date))
+                all_rows = all_summary["summary_rows"]
+                context["customer_options"] = [
+                    {"key": str(customer["customer_id"]) if customer["customer_id"] is not None else "none",
+                     "customer_name": customer["customer_name"], "total_cbm": customer["total_cbm"]}
+                    for customer in all_summary["customer_groups"]
+                ]
+                filtered_rows = self._cargo_volume_filter_rows(all_rows, customer_keyword, destination_keyword, only_unshipped, customer_id)
                 context.update(self._cargo_volume_summarize(filtered_rows, month_columns))
                 context["all_rows"] = all_rows
                 context["month_columns"] = month_columns
@@ -809,12 +818,13 @@ class PrePortDash(View):
         return {"customer_groups": customer_groups, "destination_rows": destination_rows, "totals": totals, "summary_rows": summary_rows}
 
     @staticmethod
-    def _cargo_volume_filter_rows(rows, customer_keyword, destination_keyword, only_unshipped):
+    def _cargo_volume_filter_rows(rows, customer_keyword, destination_keyword, only_unshipped, customer_id=""):
         customer_keyword = customer_keyword.strip().lower()
         destination_keyword = destination_keyword.strip().lower()
         return [
             row for row in rows
             if customer_keyword in row["summary_customer_name"].lower()
+            and (not customer_id or (str(row["summary_customer_id"]) if row["summary_customer_id"] is not None else "none") == customer_id)
             and destination_keyword in row["destination"].lower()
             and (not only_unshipped or row["unshipped_cbm"] > 0)
         ]
