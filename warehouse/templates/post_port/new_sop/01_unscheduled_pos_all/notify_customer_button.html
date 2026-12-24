@@ -1,0 +1,16 @@
+{% if shipment_group.is_notified_customer %}
+    <button type="button" class="action-btn btn-success" disabled data-notified="1">
+        <i class="fas fa-check-circle"></i> 已通知客户
+    </button>
+{% else %}
+    <form method="post" class="shipment-notify-form">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="sp_notified_customer">
+        <input type="hidden" name="page" value="arm_appointment">
+        <input type="hidden" name="shipment_id" value="{{ shipment_group.shipment_id }}">
+        <input type="hidden" name="appointment_id" value="{{ shipment_group.appointment_id|default_if_none:'' }}">
+        <button type="submit" class="action-btn btn-info" data-notified="0">
+            <i class="fas fa-bell"></i> 通知客户
+        </button>
+    </form>
+{% endif %}
