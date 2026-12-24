@@ -116,7 +116,7 @@
                 <tr data-suggestion-id="{{ suggestion.suggestion_id }}"
                             data-cargo-id="{{ cargo.ids|default:'' }}"
                             data-plt-id="{{ cargo.plt_ids|default:'' }}"
-                            data-shipment-group="{{ shipment_group.appointment_id }}">
+                            data-shipment-group="{{ shipment_group.shipment_id }}">
                     {% if forloop.first %}
                     <td rowspan="{{ shipment_group.cargos|length }}" style="min-width: 40px; text-align: center; vertical-align: middle;">
                         <input type='checkbox' name='is_appointment_added' onclick="toggleRowBackground(this)" data-appointment-id="{{ shipment_group.appointment_id }}">
@@ -200,24 +200,7 @@
                     </td>
                     {% if forloop.first %}
                     <td>
-                        {% if shipment_group.is_notified_customer %}
-                            <button class="action-btn btn-success" disabled style="opacity: 0.6;" data-notified="1">
-                                <i class="fas fa-check-circle"></i> 已通知客户
-                            </button>
-                        {% else %}
-                            <button class="hidden-notify-flag" style="display: none;"></button>
-                            <form method="post" action="" class="notify-customer-form">
-                                {% csrf_token %}
-                                <input type="hidden" name="appointment_id" value="{{ shipment_group.appointment_id }}">                                  
-                                <input type="hidden" name="warehouse" value="{{ warehouse }}">
-                                <input type="hidden" name="step" value="sp_notified_customer">
-                                <input type="hidden" name="page" value="arm_appointment">
-                                <input type="hidden" name="active_tab" value="scheduled"> 
-                                <button class="action-btn btn-info" data-notified="0">
-                                    <i class="fas fa-bell"></i> 通知客户
-                                </button>
-                            </form>                        
-                        {% endif %}     
+                        {% include 'post_port/new_sop/01_unscheduled_pos_all/notify_customer_button.html' %}
                     </td>
                     <td rowspan="{{ shipment_group.cargos|length }}" style="vertical-align: middle;">
                         <form method="post" action="">
@@ -281,7 +264,7 @@
                 {% endfor %}
             {% else %}
                 <!-- 没有PO的 -->
-                <tr data-shipment-group="{{ shipment_group.appointment_id }}">
+                <tr data-shipment-group="{{ shipment_group.shipment_id }}">
                     <td style="min-width: 40px; text-align: center; vertical-align: middle;">
                         <input type='checkbox' name='is_appointment_added' onclick="toggleRowBackground(this)" data-appointment-id="{{ shipment_group.appointment_id }}">
                         <input type="hidden" name="appointment_id" value="{{ shipment_group.appointment_id }}">
@@ -337,24 +320,7 @@
                         无PO
                     </td>
                     <td>
-                        {% if shipment_group.is_notified_customer %}
-                            <button class="action-btn btn-success" disabled style="opacity: 0.6;" data-notified="1">
-                                <i class="fas fa-check-circle"></i> 已通知客户
-                            </button>
-                        {% else %}
-                            <button class="hidden-notify-flag" style="display: none;"></button>
-                            <form method="post" action="" class="notify-customer-form">
-                                {% csrf_token %}
-                                <input type="hidden" name="appointment_id" value="{{ shipment_group.appointment_id }}">                                  
-                                <input type="hidden" name="warehouse" value="{{ warehouse }}">
-                                <input type="hidden" name="step" value="sp_notified_customer">
-                                <input type="hidden" name="page" value="arm_appointment">
-                                <input type="hidden" name="active_tab" value="scheduled"> 
-                                <button class="action-btn btn-info" data-notified="0">
-                                    <i class="fas fa-bell"></i> 通知客户
-                                </button>
-                            </form>                        
-                        {% endif %}
+                        {% include 'post_port/new_sop/01_unscheduled_pos_all/notify_customer_button.html' %}
                     </td>
                     <td style="vertical-align: middle;">
                         <form method="post" action="">
@@ -484,6 +450,52 @@
     </div>
 </div>
 <script>
+    document.getElementById('scheduled-section').addEventListener('submit', async function (event) {
+        const form = event.target;
+        if (!form.matches('.shipment-notify-form')) return;
+        event.preventDefault();
+
+        const button = form.querySelector('button[data-notified]');
+        if (button.disabled || button.dataset.notified === '1') return;
+        button.disabled = true;
+        const originalLabel = button.innerHTML;
+        button.textContent = '保存中…';
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: new FormData(form),
+                headers: {'X-Requested-With': 'XMLHttpRequest'}
+            });
+            if (response.redirected || response.status === 403) {
+                throw new Error('登录或验证已失效，请刷新页面后重试。');
+            }
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result?.success) {
+                throw new Error(result?.message || '未能确认通知状态，请稍后重试。');
+            }
+        } catch (error) {
+            button.innerHTML = originalLabel;
+            button.disabled = false;
+            alert(error instanceof TypeError ? '网络异常，未能确认通知状态，请稍后重试。' : error.message);
+            return;
+        }
+
+        button.dataset.notified = '1';
+        button.classList.replace('btn-info', 'btn-success');
+        button.innerHTML = '<i class="fas fa-check-circle"></i> 已通知客户';
+
+        // 只移除当前预约在“未通知”筛选下的显示，避免重新遍历整个表格。
+        if (this.querySelector('.notification-select').value === '未通知') {
+            const firstRow = form.closest('tr');
+            firstRow.querySelector('input[name="is_appointment_added"]').checked = false;
+            firstRow.style.backgroundColor = '';
+            const group = firstRow.dataset.shipmentGroup;
+            for (let row = firstRow; row?.dataset.shipmentGroup === group; row = row.nextElementSibling) {
+                row.style.display = 'none';
+            }
+        }
+    });
+
     let searchTimer;
     document.addEventListener('DOMContentLoaded', function() {
         const searchInputs = document.querySelectorAll('#scheduled-section .header-search');

@@ -666,8 +666,11 @@ class PostNsop(View):
             template, context = await self.handle_fleet_add_pallet_post(request)
             return render(request, template, context)
         elif step == "sp_notified_customer":
-            template, context = await self.handle_sp_notified_customer_post(request)
-            return render(request, template, context)       
+            result = await self.handle_sp_notified_customer_post(request)
+            if isinstance(result, JsonResponse):
+                return result
+            template, context = result
+            return render(request, template, context)
         elif step == "fl_notified_customer":
             template, context = await self.handle_fl_notified_customer_post(request)
             return render(request, template, context)
@@ -6088,36 +6091,45 @@ class PostNsop(View):
         else:
             return await self.handle_td_shipment_post(request, context)
 
+    @sync_to_async
+    @transaction.atomic
+    def _mark_shipment_notified(self, appointment_id: str, shipment_id: int | None):
+        # 锁定后检查，避免并发提交重复写入通知标记和修改历史。
+        shipments = Shipment.objects.select_for_update()
+        if shipment_id is not None:
+            shipments = shipments.filter(pk=shipment_id)
+        shipment = shipments.get(appointment_id=appointment_id)
+        if not shipment.is_notified_customer:
+            shipment.is_notified_customer = True
+            shipment.save(update_fields=["is_notified_customer"])
+
     async def handle_sp_notified_customer_post(
             self, request: HttpRequest
-    ) -> tuple[str, dict[str, Any]]:
-        appointment_id = request.POST.get("appointment_id")
-        context = {}
-        if not bool(appointment_id) or not appointment_id or 'None' in appointment_id:
-            context.update({
-                'error_messages': 'ISA为空！',
-            })
-            return await self.handle_td_shipment_post(request, context)
-        try:
-            shipment = await sync_to_async(Shipment.objects.get)(
-                appointment_id=appointment_id
-            )
-            shipment.is_notified_customer = True
-            await sync_to_async(shipment.save)()
-            context = {'success_messages': f"{appointment_id}通知客户成功！"}
-        except Shipment.DoesNotExist:
-            context.update({
-                'error_messages': f"找不到预约号为 {appointment_id} 的记录",
-            })
-        except Exception as e:
-            context.update({
-                'error_messages': f"通知客户失败: {str(e)}",
-            })
-        page = request.POST.get("page")
-        if page == "arm_appointment":
-            return await self.handle_unscheduled_pos_post(request, context)
+    ) -> JsonResponse | tuple[str, dict[str, Any]]:
+        inline = request.POST.get("page") == "arm_appointment"
+        appointment_id = request.POST.get("appointment_id", "")
+        shipment_id = request.POST.get("shipment_id", "")
+        if not appointment_id.strip() or 'None' in appointment_id:
+            status, message = 400, "ISA为空！"
+        elif inline and not shipment_id.isdecimal():
+            status, message = 400, "预约记录 ID 无效，请刷新页面后重试。"
         else:
-            return await self.handle_td_shipment_post(request, context)
+            try:
+                await self._mark_shipment_notified(appointment_id, int(shipment_id) if inline else None)
+                status, message = 200, f"{appointment_id}通知客户成功！"
+            except Shipment.DoesNotExist:
+                status, message = 404, f"找不到预约号为 {appointment_id} 的记录，请刷新页面核对。"
+            except Shipment.MultipleObjectsReturned:
+                status, message = 409, f"预约号 {appointment_id} 对应多条记录，请核对。"
+            except Exception:
+                response_delivery_logger.exception("保存通知标记失败，预约号 %s", appointment_id)
+                status, message = 500, "保存通知标记失败，请稍后重试。"
+
+        if inline:
+            return JsonResponse({"success": status == 200, "message": message}, status=status)
+        # 库存排约仍使用普通表单提交。
+        key = "success_messages" if status == 200 else "error_messages"
+        return await self.handle_td_shipment_post(request, {key: message})
 
     async def handle_cancel_notified_customer_post(
             self, request: HttpRequest
