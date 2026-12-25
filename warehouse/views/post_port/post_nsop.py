@@ -33,7 +33,7 @@ from django.utils.html import escape
 from asgiref.sync import sync_to_async, async_to_sync
 from django.contrib.postgres.aggregates import StringAgg
 from django.db.models.functions import Round, Cast, Coalesce
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from simple_history.utils import bulk_update_with_history, bulk_create_with_history
 from django.db import models
 from django.db.models.expressions import ExpressionWrapper
@@ -729,8 +729,12 @@ class PostNsop(View):
         elif step == "save_external_shipment":
             template, context = await self.handle_save_external_shipment_post(request)
             return render(request, template, context) 
-        elif step == "edit_note_sp":
-            template, context = await self.handle_edit_note_sp_post(request)
+        elif step in ("edit_note_sp", "shipment_note_save"):
+            field = "note_sp" if step == "edit_note_sp" else "shipment_note"
+            result = await self.handle_save_shipment_note(request, field)
+            if isinstance(result, JsonResponse):
+                return result
+            template, context = result
             return render(request, template, context) 
         elif step == "export_virtual_fleet_pos":
             return await self.handle_export_virtual_fleet_pos_post(request)
@@ -797,9 +801,6 @@ class PostNsop(View):
         elif step == "save_releaseCommand":
             template, context = await self.handle_save_releaseCommand(request)
             return render(request, template, context) 
-        elif step == "shipment_note_save":
-            template, context = await self.handle_save_shipment_note(request)
-            return render(request, template, context)
         elif step == "query_quotation":
             result = await self.handle_query_quotation(request)
             if isinstance(result, HttpResponse):
@@ -8757,48 +8758,69 @@ class PostNsop(View):
             error_msg = f"找不到生效日期在{vessel_etd}之前的{quote_type}报价表"
             return None, error_msg
 
-    async def handle_edit_note_sp_post(
-            self, request: HttpRequest
-    ) -> tuple[str, dict[str, Any]]:
-        cargo_ids = request.POST.get("cargo_ids", "")
-        plt_ids = request.POST.get("plt_ids", "")
-        note_sp = request.POST.get("note_sp", "").strip()
-        context = {}
-
-        cargo_id_list = [int(i) for i in cargo_ids.split(",") if i]
-        plt_id_list = [int(i) for i in plt_ids.split(",") if i]
+    @sync_to_async
+    @transaction.atomic
+    def _save_shipment_remark(self, field, note, cargo_ids, plt_ids, user):
+        """一行可能汇总多条明细，只更新本行提供的 ID，缺失时整行回滚。"""
         if not cargo_ids and not plt_ids:
-            context.update({'error_messages': "未提供任何记录ID，无法更新备注"})
-            return await self.handle_td_shipment_post(request, context)
-        # 更新 PackingList
-        if cargo_id_list:
-            updated_count = 0
-            pls = await sync_to_async(list)(PackingList.objects.filter(id__in=cargo_id_list))
-            for pl in pls:
-                pl.note_sp = note_sp
-                pl.save()
-                updated_count += 1
-            if updated_count == 0:
-                context.update({'error_messages': "更新备注失败！"})
-                return await self.handle_td_shipment_post(request, context)
+            raise ValidationError("未提供货物记录 ID，请刷新页面后重试。")
+        if field == "shipment_note" and cargo_ids and plt_ids:
+            raise ValidationError("排约备注只能选择装箱单或卡板中的一种。")
 
-        # 更新 Pallet
-        if plt_id_list:
-            updated_count = 0
-            pallets = await sync_to_async(list)(Pallet.objects.filter(id__in=plt_id_list))
-            for pallet in pallets:
-                pallet.note_sp = note_sp
-                pallet.save()
-                updated_count += 1
-            if updated_count == 0:
-                context.update({'error_messages': "更新备注失败！"})
-                return await self.handle_td_shipment_post(request, context)
-        context.update({'success_messages': "更新备注成功！"})
-        page = request.POST.get("page")
-        if page == "arm_appointment":
+        for model, raw_ids in ((PackingList, cargo_ids), (Pallet, plt_ids)):
+            if not raw_ids:
+                continue
+            parts = [part.strip() for part in raw_ids.split(",")]
+            if not all(part.isdecimal() and len(part) <= 19 for part in parts):
+                raise ValidationError("货物记录 ID 无效，请刷新页面后重试。")
+            ids = {int(part) for part in parts}
+            if min(ids) < 1 or max(ids) > 2**63 - 1:
+                raise ValidationError("货物记录 ID 无效，请刷新页面后重试。")
+            limit = model._meta.get_field(field).max_length
+            if len(note) > limit:
+                raise ValidationError(f"备注不能超过 {limit} 个字符。")
+
+            records = model.objects.filter(pk__in=ids)
+            if field == "shipment_note":
+                # 未排约沿用直接更新，清空时存 NULL。
+                count = records.update(shipment_note=note or None)
+            else:
+                # 已排约只为实际变更的记录写入修改历史。
+                rows = list(records.select_for_update().order_by("pk"))
+                count = len(rows)
+                changed = [row for row in rows if row.note_sp != note]
+                for row in changed:
+                    row.note_sp = note
+                if changed:
+                    bulk_update_with_history(changed, model, fields=["note_sp"], default_user=user)
+            if count != len(ids):
+                raise ValidationError("部分货物记录已不存在，本次备注未保存，请刷新后重试。")
+
+    async def handle_save_shipment_note(
+            self, request: HttpRequest, field: str
+    ) -> JsonResponse | tuple[str, dict[str, Any]]:
+        note = request.POST.get(field, "").strip()
+        try:
+            await self._save_shipment_remark(
+                field, note, request.POST.get("cargo_ids", "").strip(),
+                request.POST.get("plt_ids", "").strip(), request.user,
+            )
+            status = 200
+            message = "排约备注保存成功" if field == "shipment_note" else "更新备注成功！"
+        except ValidationError as exc:
+            status, message = 400, exc.messages[0]
+        except Exception:
+            response_delivery_logger.exception("保存库存排约备注失败，字段 %s", field)
+            status, message = 500, "备注保存失败，请稍后重试。"
+
+        if request.headers.get("x-requested-with") == "XMLHttpRequest":
+            return JsonResponse({"success": status == 200, "message": message, "note": note}, status=status)
+
+        # 四大仓备约及旧版表单仍按原页面返回。
+        context = {"success_messages" if status == 200 else "error_messages": message}
+        if field == "note_sp" and request.POST.get("page") == "arm_appointment":
             return await self.handle_unscheduled_pos_post(request, context)
-        else:
-            return await self.handle_td_shipment_post(request, context)
+        return await self.handle_td_shipment_post(request, context)
 
     async def handle_edit_appointment_post(
             self, request: HttpRequest, name: str | None = None
@@ -11766,7 +11788,6 @@ class PostNsop(View):
             "fba_locations": await sync_to_async(SystemParameter.get_fba_locations)(),
             'active_tab': request.POST.get('active_tab')
         })
-        context["matching_suggestions_json"] = json.dumps(matching_suggestions, cls=DjangoJSONEncoder)
         context["warehouse_json"] = json.dumps(warehouse, cls=DjangoJSONEncoder)
         return self.template_td_shipment, context
 
@@ -13987,49 +14008,6 @@ class PostNsop(View):
             num += 1
         context = {'success_messages': f'保存成功{num}组数据!'}
         return await self.handle_ltl_unscheduled_pos_post(request, context)
-
-    async def handle_save_shipment_note(
-            self, request: HttpRequest
-    ) -> tuple[str, dict[str, Any]]:
-        cargo_ids_raw = (request.POST.get("cargo_ids") or "").strip()
-        plt_ids_raw = (request.POST.get("plt_ids") or "").strip()
-        note = (request.POST.get("shipment_note") or "").strip()
-
-        if cargo_ids_raw and plt_ids_raw:
-            context = {"error_messages": "cargo_ids 和 plt_ids 都为空"}
-            return await self.handle_td_shipment_post(request, context)
-
-        def parse_ids(raw: str) -> list[int]:
-            ids: list[int] = []
-            for part in raw.split(","):
-                part_str = part.strip()
-                if part_str.isdigit():
-                    ids.append(int(part_str))
-            return ids
-
-        updated = 0
-        if cargo_ids_raw:
-            cargo_ids = parse_ids(cargo_ids_raw)
-            if not cargo_ids:
-                context = {"error_messages": "cargo_ids 为空"}
-                return await self.handle_td_shipment_post(request, context)
-            updated = await PackingList.objects.filter(id__in=cargo_ids).aupdate(
-                shipment_note=note or None
-            )
-        elif plt_ids_raw:
-            plt_ids = parse_ids(plt_ids_raw)
-            if not plt_ids:
-                context = {"error_messages": "plt_ids 为空"}
-                return await self.handle_td_shipment_post(request, context)
-            updated = await Pallet.objects.filter(id__in=plt_ids).aupdate(
-                shipment_note=note or None
-            )
-        else:
-            context = {"error_messages": "未提供 cargo_ids 或 plt_ids"}
-            return await self.handle_td_shipment_post(request, context)
-
-        context = {"success_messages": f"排约备注保存成功"}
-        return await self.handle_td_shipment_post(request, context)
 
     async def handle_save_selfdel_cargo(
             self, request: HttpRequest

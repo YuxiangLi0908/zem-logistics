@@ -615,10 +615,29 @@
     pointer-events: none;
 "></div>
 
+{{ matching_suggestions|json_script:"shipment-suggestions" }}
 <script>
 // 主JavaScript逻辑
-window.matching_suggestions = {{ matching_suggestions_json|default:"[]"|safe }};
+window.matching_suggestions = JSON.parse(document.getElementById('shipment-suggestions').textContent) || [];
 window.warehouse = {{ warehouse_json|default:"[]"|safe }};
+
+async function postShipmentRemark(body) {
+    let response;
+    try {
+        response = await fetch(window.location.href, {
+            method: 'POST',
+            headers: {'X-Requested-With': 'XMLHttpRequest'},
+            body
+        });
+    } catch {
+        throw new Error('网络异常，无法确认备注是否已保存，请检查网络后重试。');
+    }
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.success) {
+        throw new Error(result?.message || '无法确认备注是否已保存，请检查登录状态后重试。');
+    }
+    return result;
+}
 
 // 标签页切换逻辑
 document.addEventListener('DOMContentLoaded', function() {
