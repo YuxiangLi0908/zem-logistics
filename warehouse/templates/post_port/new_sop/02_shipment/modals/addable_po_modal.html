@@ -96,6 +96,11 @@
         background: #b4c9ff;
         font-weight: bold;
     }
+    #addablePOForm button[type="submit"]:disabled {
+        background: #adb5bd;
+        cursor: not-allowed;
+        transform: none;
+    }
 </style>
 <form method="post" id="addablePOForm">
     {% csrf_token %}
@@ -167,9 +172,13 @@
                                 data-is-dropped="{% if po.is_dropped_pallet == True %}是{% else %}否{% endif %}"
                                 data-pallet="{{ po.total_n_pallet_act }}">
                                 <td style="text-align:center;">
-                                    <input type="checkbox" class="plt-checkbox" value="{{ po.id }}">
-                                    <input type="hidden"  name="plt_ids" value="{{ po.plt_ids }}">
-                                    <input type="hidden"  name="cargo_ids" value="{{ po.ids }}">
+                                    {% if po.plt_ids %}
+                                        <input type="checkbox" class="plt-checkbox" name="plt_ids" value="{{ po.plt_ids }}">
+                                    {% elif po.ids %}
+                                        <input type="checkbox" class="plt-checkbox" name="cargo_ids" value="{{ po.ids }}">
+                                    {% else %}
+                                        <input type="checkbox" disabled title="缺少货物 ID，无法添加">
+                                    {% endif %}
                                 </td>
                                 <td style="word-break: break-word; white-space: normal;">{{ po.ref_ids|default:"-" }}</td>
                                 <td style="word-break: break-word; white-space: normal;">{{ po.fba_ids|default:"-" }}</td>
@@ -188,7 +197,6 @@
                                 </td>
                                 <td style="text-align:center;">
                                     {{ po.total_n_pallet_act }}
-                                    <input type="hidden" name="scheduled_pallet" value="{{ po.total_n_pallet_act }}">
                                 </td>
                             </tr>
                             {% endfor %}
@@ -199,7 +207,8 @@
                 </table>
             </div>
             <div class="modal-actions">
-                <button type="submit" class="modal-btn modal-btn-success" onclick="handleAddablePOFormSubmit()">确认添加</button>
+                <span id="addablePOSelection" aria-live="polite" style="align-self: center;">已选 0 条</span>
+                <button type="submit" class="modal-btn modal-btn-success" disabled>确认添加</button>
                 <button type="button" class="modal-btn modal-btn-danger" onclick="closeAddablePOModal()" style="padding:10px 20px;">取消</button>
             </div>
         </div>
@@ -213,63 +222,28 @@
         if (modal) modal.style.display = 'none';
     }
 
-    function handleAddablePOFormSubmit() {
+    // 全选只改变当前可见行，筛选隐藏的勾选项仍计入提交总数。
+    function updateAddablePOSelection(checkVisible) {
         const form = document.getElementById('addablePOForm');
-        
-        // 收集选中的行数据
-        const selectedRowsData = [];
-        const selectedCheckboxes = document.querySelectorAll('#addablePOModal .plt-checkbox:checked');
-        
-        selectedCheckboxes.forEach(checkbox => {
-            const row = checkbox.closest('tr');
-            const pltIdInput = row.querySelector('input[name="plt_ids"]');
-            const cargoIdInput = row.querySelector('input[name="cargo_ids"]');
-            
-            // 判断是 plt_ids 还是 cargo_ids
-            const pltIds = pltIdInput && pltIdInput.value ? pltIdInput.value : '';
-            const cargoIds = cargoIdInput && cargoIdInput.value ? cargoIdInput.value : '';
-            
-            if (pltIds || cargoIds) {
-                selectedRowsData.push({
-                    pltIds: pltIds,
-                    cargoIds: cargoIds
-                });
+        const selectAll = document.getElementById('selectAllAddablePos');
+        let visible = 0, visibleSelected = 0, hiddenSelected = 0;
+        form.querySelectorAll('.plt-checkbox:enabled').forEach(box => {
+            if (box.closest('tr').style.display === 'none') {
+                if (box.checked) hiddenSelected++;
+                return;
             }
+            if (checkVisible !== undefined) box.checked = checkVisible;
+            visible++;
+            if (box.checked) visibleSelected++;
         });
-        
-        if (selectedRowsData.length === 0) {
-            alert('请至少选择一个PO！');
-            return false;
-        }
-        
-        // 移除原有的所有相关输入
-        const existingInputs = form.querySelectorAll('input[name="plt_ids"], input[name="cargo_ids"], input[name="scheduled_pallet"], input[name="actual_shipped_pallet"]');
-        existingInputs.forEach(input => input.remove());
-        
-        // 添加选中的数据
-        selectedRowsData.forEach(rowData => {
-            // 添加 plt_ids
-            if (rowData.pltIds) {
-                const pltInput = document.createElement('input');
-                pltInput.type = 'hidden';
-                pltInput.name = 'plt_ids';
-                pltInput.value = rowData.pltIds;
-                form.appendChild(pltInput);
-            }
-            
-            // 添加 cargo_ids
-            if (rowData.cargoIds) {
-                const cargoInput = document.createElement('input');
-                cargoInput.type = 'hidden';
-                cargoInput.name = 'cargo_ids';
-                cargoInput.value = rowData.cargoIds;
-                form.appendChild(cargoInput);
-            }
-        });
-        
-        // 提交表单
-        form.submit();
-        return true;
+
+        selectAll.disabled = visible === 0;
+        selectAll.checked = visible > 0 && visibleSelected === visible;
+        selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible;
+        const selected = visibleSelected + hiddenSelected;
+        document.getElementById('addablePOSelection').textContent =
+            `已选 ${selected} 条` + (hiddenSelected ? `（含隐藏 ${hiddenSelected} 条）` : '');
+        form.querySelector('button[type="submit"]').disabled = selected === 0;
     }
 
     // 搜索相关变量
@@ -297,6 +271,7 @@
 
     // 多列AND搜索函数
     function applyAddablePOSearch() {
+        addablePOSearchTimer = null;
         const searchInputs = document.querySelectorAll('#addablePOModal .header-search, #addablePOModal .header-select');
         const tbody = document.getElementById('addablePOTableBody');
         if (!tbody) return;
@@ -348,6 +323,7 @@
             rows.forEach(row => {
                 row.style.display = '';
             });
+            updateAddablePOSelection();
             return;
         }
         
@@ -461,6 +437,7 @@
             }
         });
         
+        updateAddablePOSelection();
         console.log(`搜索完成，显示 ${visibleCount} 行`);
         console.log('=== 结束搜索 ===');
     }
@@ -505,19 +482,32 @@
         return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
-    // 全选功能
     document.addEventListener('DOMContentLoaded', function() {
+        const form = document.getElementById('addablePOForm');
         const selectAll = document.getElementById('selectAllAddablePos');
-        if (selectAll) {
-            selectAll.addEventListener('click', function() {
-                document.querySelectorAll('#addablePOModal tbody tr').forEach(row => {
-                    if (row.style.display !== 'none') {          // 当前是显示的
-                        const cb = row.querySelector('.plt-checkbox');
-                        if (cb) cb.checked = selectAll.checked;
-                    }
-                });
-            });
-        }
+        form.addEventListener('change', function(event) {
+            if (event.target === selectAll) {
+                const checked = selectAll.checked;
+                // 输入后立即点全选时，先应用等待中的筛选，避免选到上一批结果。
+                if (addablePOSearchTimer) {
+                    clearTimeout(addablePOSearchTimer);
+                    applyAddablePOSearch();
+                }
+                updateAddablePOSelection(checked);
+            } else if (event.target.matches('.plt-checkbox')) {
+                updateAddablePOSelection();
+            }
+        });
+
+        // ID 只放在复选框上，由浏览器提交勾选项。回车等提交方式也要拦截空选。
+        form.addEventListener('submit', function(event) {
+            if (!form.querySelector('.plt-checkbox:enabled:checked')) {
+                event.preventDefault();
+                updateAddablePOSelection();
+            }
+        });
+        updateAddablePOSelection();
+        window.addEventListener('pageshow', () => updateAddablePOSelection());
         // 初始化搜索功能
         initAddablePOSearch();
     });
