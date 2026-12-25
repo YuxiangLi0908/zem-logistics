@@ -332,7 +332,7 @@
                         <td><input type="text" class="header-search" placeholder="搜索CBM" data-column="9"></td>
                         <td><input type="text" class="header-search" placeholder="搜索重量" data-column="10"></td>
                         <td><input type="text" class="header-search" placeholder="搜索是否甩板" data-column="11"></td>
-                        <td><input type="text" class="header-search" placeholder="搜索排约备注甩板" data-column="12"></td>
+                        <td><input type="text" class="header-search" placeholder="搜索排约备注" data-column="12"></td>
                         <td></td>
                         <td></td>
                     </tr>
@@ -439,13 +439,13 @@
                                     {% endif %}
                                 {% endif %}
                             </td>
-                            <td>
+                            <td class="shipment-note-cell">
                                 <div class="note-input-wrapper">
                                     <textarea class="editable-textarea shipment-note-input"
                                         data-cargo-ids="{{ cargo.ids|default:'' }}"
                                         data-plt-ids="{{ cargo.plt_ids|default:'' }}"
                                         placeholder="输入排约备注..."
-                                        oninput="autoResizeTextarea(this)"
+                                        maxlength="1000" oninput="resizeShipmentNote(this)"
                                         rows="1">{{ cargo.shipment_note|default_if_none:"" }}</textarea>
 
                                     <button
@@ -626,13 +626,13 @@
                                     {% endif %}
                                 {% endif %}
                             </td>
-                            <td>
+                            <td class="shipment-note-cell">
                                 <div class="note-input-wrapper">
                                     <textarea class="editable-textarea shipment-note-input"
                                         data-cargo-ids="{{ cargo.ids|default:'' }}"
                                         data-plt-ids="{{ cargo.plt_ids|default:'' }}"
                                         placeholder="输入排约备注..."
-                                        oninput="autoResizeTextarea(this)"
+                                        maxlength="1000" oninput="resizeShipmentNote(this)"
                                         rows="1">{{ cargo.shipment_note|default_if_none:"" }}</textarea>
 
                                     <button
@@ -826,13 +826,10 @@
     </div>
 </div>
 
-<!-- 修改指令的表单 -->
+<!-- 排约备注 -->
 <form id="shipmentNoteForm" method="post">
     {% csrf_token %}
     <input type="hidden" name="step" value="shipment_note_save">
-    <input type="hidden" name="cargo_ids" id="main_cargoIdInput">
-    <input type="hidden" name="plt_ids" id="queryPltIds">
-    <input type="hidden" name="shipment_note" id="shipmentNoteValue">
     <input type="hidden" name="warehouse" value="{{ warehouse }}">
     <input type="hidden" name="st_type" value="{{ st_type }}">
 </form>
@@ -1103,7 +1100,10 @@
         return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
-    function isRowMatchSingle(row, searchTerm) {
+    function isRowMatchSingle(row, searchTerm, column) {
+        if (column === '12') {
+            return row.querySelector('.shipment-note-input')?.defaultValue.toLowerCase().includes(searchTerm) || false;
+        }
         const cells = row.querySelectorAll('td');
         
         for (let i = 0; i < cells.length; i++) {
@@ -1133,7 +1133,7 @@
         return true;
     }
 
-    function handleUnscheduledSearch(rows, searchTerm) {
+    function handleUnscheduledSearch(rows, searchTerm, column) {
         const groupMap = new Map();
 
         // 按 suggestionId 分组
@@ -1154,7 +1154,7 @@
             
             // 检查组内是否有任何行匹配搜索词
             groupRows.forEach(row => {
-                if (isRowMatchSingle(row, searchTerm)) {
+                if (isRowMatchSingle(row, searchTerm, column)) {
                     groupMatched = true;
                 }
             });
@@ -1166,7 +1166,7 @@
         });
     }
 
-    function handleUnscheduledSearchForVisible(rows, searchTerm) {
+    function handleUnscheduledSearchForVisible(rows, searchTerm, column) {
         const visibleGroups = new Set();
         rows.forEach(r => {
             if (r.style.display !== 'none') {
@@ -1183,7 +1183,7 @@
             let groupMatched = false;
             
             groupRows.forEach(tr => {
-                if (isRowMatchSingle(tr, searchTerm)) {
+                if (isRowMatchSingle(tr, searchTerm, column)) {
                     groupMatched = true;
                 }
             });
@@ -1233,8 +1233,8 @@
             
             const cells = row.querySelectorAll('td');
             cells.forEach((cell, cellIndex) => {
-                // 跳过操作列和匹配度列（最后2列）
-                if (cellIndex >= 12) return;
+                // 合并单元格后备注列的下标会变，不能用高亮 HTML 替换正在编辑的控件。
+                if (cellIndex >= 12 || cell.classList.contains('shipment-note-cell')) return;
                 
                 let cellText = cell.textContent;
                 
@@ -1350,18 +1350,13 @@
         let firstRound = true;
 
         // 应用AND搜索逻辑
-        for (let term of searchTerms) {
-            if (firstRound) {
-                if (destinationFilterActive) {
-                    handleUnscheduledSearchForVisible(rows, term);
-                } else {
-                    handleUnscheduledSearch(rows, term);
-                }
-                firstRound = false;
+        for (const [column, term] of Object.entries(searchState)) {
+            if (firstRound && !destinationFilterActive) {
+                handleUnscheduledSearch(rows, term, column);
             } else {
-                handleUnscheduledSearchForVisible(rows, term);
+                handleUnscheduledSearchForVisible(rows, term, column);
             }
-            const visibleRows = document.querySelectorAll('#unscheduled-section tbody tr:not(.group-separator)[style=""]');
+            firstRound = false;
         }
         // 处理组间隔行的显示
         updateGroupSeparators();
@@ -1702,31 +1697,60 @@
         });
     });
 
-    function submitShipmentNote(btn) {
-        const wrapper = btn.closest('.note-input-wrapper');
-        const textarea = wrapper.querySelector('.shipment-note-input');
+    function resizeShipmentNote(textarea) {
+        textarea.style.height = 'auto';
+        textarea.style.height = textarea.scrollHeight + 'px';
+        const btn = textarea.parentElement.querySelector('.note-save-btn');
+        btn.textContent = '💾';
+        btn.title = '保存备注';
+    }
 
-        const cargoIds = (textarea.dataset.cargoIds || '').trim();
-        const pltIds = (textarea.dataset.pltIds || '').trim();
-        const value = textarea.value.trim();
+    function syncShipmentNote(textarea, note) {
+        textarea.value = textarea.defaultValue = note;
+        const groupId = textarea.closest('tr').dataset.suggestionId;
+        const group = window.matching_suggestions?.find(item => item.suggestion_id === groupId);
+        const cargo = group?.cargos.find(item =>
+            String(item.ids || '') === textarea.dataset.cargoIds &&
+            String(item.plt_ids || '') === textarea.dataset.pltIds
+        );
+        if (!cargo) return;
+        cargo.shipment_note = note;
+        // 智能找 PO 和一提多卸分别从本组的 JSON 副本读取货物。
+        const json = JSON.stringify(group);
+        document.querySelectorAll('script#' + CSS.escape('suggestion_' + groupId)).forEach(script => {
+            script.textContent = json;
+        });
+    }
 
-        if (!cargoIds && !pltIds) return;
-
-        const cargoInput = document.getElementById('main_cargoIdInput');
-        const pltInput = document.getElementById('queryPltIds');
-        const noteInput = document.getElementById('shipmentNoteValue');
-
-        if (cargoIds) {
-            cargoInput.value = cargoIds;
-            pltInput.value = '';
-        } else {
-            cargoInput.value = '';
-            pltInput.value = pltIds;
+    async function submitShipmentNote(btn) {
+        if (btn.disabled) return;
+        const textarea = btn.closest('.note-input-wrapper').querySelector('.shipment-note-input');
+        const cargoIds = textarea.dataset.cargoIds.trim();
+        const pltIds = textarea.dataset.pltIds.trim();
+        if (Boolean(cargoIds) === Boolean(pltIds)) {
+            showMessageModal('无法确定这行货物对应的装箱单或卡板，请刷新后重试。', 'error');
+            return;
         }
-        noteInput.value = value;
-
-        document.getElementById('shipmentNoteForm').submit();
-        
+        const body = new FormData(document.getElementById('shipmentNoteForm'));
+        body.set(cargoIds ? 'cargo_ids' : 'plt_ids', cargoIds || pltIds);
+        body.set('shipment_note', textarea.value.trim());
+        btn.disabled = true;
+        textarea.readOnly = true;
+        btn.textContent = '…';
+        btn.title = '正在保存';
+        try {
+            const data = await postShipmentRemark(body);
+            syncShipmentNote(textarea, data.note ?? '');
+            btn.textContent = '✅';
+            btn.title = '备注已保存';
+        } catch (error) {
+            btn.textContent = '💾';
+            btn.title = '重新保存';
+            showMessageModal(error.message || '保存排约备注失败，请稍后重试。', 'error');
+        } finally {
+            textarea.readOnly = false;
+            btn.disabled = false;
+        }
     }
 
     function closeQuotationModal() {

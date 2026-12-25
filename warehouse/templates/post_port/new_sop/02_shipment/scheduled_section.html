@@ -177,16 +177,17 @@
                         <td class="ref-ids-col" data-full="{{ cargo.ref_ids|default:'' }}">{{ cargo.ref_ids|default:"-"|truncatechars:20 }}</td>
                         <td class="fba-ids-col" data-full="{{ cargo.fba_ids|default:'' }}">{{ cargo.fba_ids|default:"-"|truncatechars:20 }}</td>
                         <td>
-                            <form method="post">
+                            <form method="post" class="scheduled-note-form">
                                 {% csrf_token %}
                                 <input type="hidden" name="step" value="edit_note_sp">
                                 <input type="hidden" name="warehouse" value="{{ warehouse }}">
                                 <input type="hidden" name="cargo_ids" value="{{ cargo.ids|default:'' }}">
                                 <input type="hidden" name="plt_ids" value="{{ cargo.plt_ids|default:'' }}">
                                 <div style="margin-bottom: 5px;">
-                                    <input type="text" name="note_sp" class="form-input" value="{{ cargo.note_sp|default:'' }}" style="width: 80px;">
+                                    <input type="text" name="note_sp" maxlength="2000" class="form-input" value="{{ cargo.note_sp|default:'' }}" style="width: 80px;">
                                 </div>
                                 <button type="submit" class="btn btn-sm btn-primary" style="margin-top: 2px;">保存</button>
+                                <span class="inline-save-status" aria-live="polite"></span>
                             </form>
                         </td>
                         {% if forloop.first %}
@@ -453,6 +454,44 @@
     </div>
 </div>
 <script>
+    document.getElementById('scheduled-section').addEventListener('submit', async function(event) {
+        const form = event.target;
+        if (!form.matches('.scheduled-note-form')) return;
+        event.preventDefault();
+
+        const button = form.querySelector('button[type="submit"]');
+        if (button.disabled) return;
+        const input = form.elements.note_sp;
+        const status = form.querySelector('.inline-save-status');
+        button.disabled = true;
+        input.readOnly = true;
+        status.className = 'inline-save-status saving';
+        status.textContent = '保存中';
+        status.title = '';
+        try {
+            const result = await postShipmentRemark(new FormData(form));
+            input.value = input.defaultValue = result.note;
+            status.className = 'inline-save-status saved';
+            status.textContent = '✓';
+            status.title = '已保存';
+        } catch (error) {
+            status.className = 'inline-save-status error';
+            status.textContent = '!';
+            status.title = error.message;
+            showMessageModal(error.message, 'error');
+        } finally {
+            input.readOnly = false;
+            button.disabled = false;
+        }
+    });
+
+    document.getElementById('scheduled-section').addEventListener('input', function(event) {
+        if (!event.target.matches('.scheduled-note-form input[name="note_sp"]')) return;
+        const status = event.target.form.querySelector('.inline-save-status');
+        status.textContent = '';
+        status.title = '';
+    });
+
     function getScheduledCsrfToken() {
         const input = document.querySelector('#scheduled-section input[name="csrfmiddlewaretoken"]') ||
                       document.querySelector('input[name="csrfmiddlewaretoken"]');
