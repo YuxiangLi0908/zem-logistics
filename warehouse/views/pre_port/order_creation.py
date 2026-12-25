@@ -3598,6 +3598,11 @@ class OrderCreation(View):
             container.non_combina_reason = "总仓点的数量不符合标准"
             await sync_to_async(container.save)()
             is_combina = False
+        if is_combina and len(non_combina_region_count) > uncombina_threshold - combina_threshold:
+            container.account_order_type = "转运"
+            container.non_combina_reason = "非组合柜区域超过限制"
+            await sync_to_async(container.save)()
+            is_combina = False
         if is_combina:
             container.account_order_type = "转运组合"
             container.non_combina_reason = ""
