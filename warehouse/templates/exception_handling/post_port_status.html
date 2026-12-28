@@ -77,14 +77,17 @@
         background: #34495e;
         color: white;
     }
-    #packinglist-results .lookup-table {
+    .packinglist-dialog .lookup-table {
         margin: 0 1rem 1rem;
         overflow: auto;
         max-height: 65vh;
     }
-    #packinglist-results table { margin: 0; min-width: 840px; }
-    #packinglist-results th { position: sticky; top: 0; white-space: nowrap; }
-    #packinglist-results td { overflow-wrap: anywhere; }
+    .packinglist-dialog table { margin: 0; min-width: 840px; }
+    .packinglist-dialog th { position: sticky; top: 0; white-space: nowrap; }
+    .packinglist-dialog td { overflow-wrap: anywhere; }
+    #pl-plt-check .lookup-table { max-height: 55vh; }
+    #pl-plt-check .scan-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 1rem 1rem; }
+    #pl-plt-check td:last-child { width: 28%; color: #a52a21; }
     #packinglist-results td:nth-child(3),
     #packinglist-results td:nth-child(6) { width: 21%; }
     #packinglist-results td:nth-child(7) { white-space: nowrap; }
@@ -1254,8 +1257,156 @@
         <label for="lookup-destination">仓点</label>
         <input id="lookup-destination" type="text" name="destination" placeholder="例如 ABE8" required>
         <button type="submit" class="search-btn">查询装箱单与卡板</button>
+        <button type="button" class="search-btn" id="pl-plt-check-start">查询pl-plt不对应记录</button>
         <span class="text-danger" role="alert"></span>
     </form>
+    <dialog id="pl-plt-check" class="packinglist-dialog" aria-labelledby="pl-plt-check-title">
+        <header>
+            <strong id="pl-plt-check-title">装箱单与卡板不对应记录</strong>
+            <button type="button" class="btn btn-sm btn-outline-light" id="pl-plt-close">关闭</button>
+        </header>
+        <p class="px-3 py-2 mb-1 small text-muted">
+            全部仓库，ETA 从 2026/06/01 起，按柜号和 PO_ID 核对未出库的装箱单。关闭弹框会暂停，刷新页面会清空本次结果。
+        </p>
+        <div class="scan-bar">
+            <strong id="pl-plt-progress" class="mr-auto" role="status"></strong>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="pl-plt-toggle">暂停</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="pl-plt-restart">重新查询</button>
+        </div>
+        <div class="px-3 mb-2 text-danger" role="alert" hidden></div>
+        <div class="lookup-table">
+            <table class="data-table">
+                <thead><tr>
+                    <th>柜号</th><th>仓点</th><th>PO_ID</th><th>装箱单条数</th><th>卡板条数</th><th>不对应原因</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div class="scan-bar justify-content-end">
+            <span class="mr-auto small text-muted">仅列出异常组，每页 50 组</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="pl-plt-prev">上一页</button>
+            <span id="pl-plt-page"></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="pl-plt-next">下一页</button>
+        </div>
+    </dialog>
+    <script>
+    (() => {
+        const form = document.getElementById('packinglist-lookup');
+        const dialog = document.getElementById('pl-plt-check');
+        const toggle = document.getElementById('pl-plt-toggle');
+        const restart = document.getElementById('pl-plt-restart');
+        const previous = document.getElementById('pl-plt-prev');
+        const next = document.getElementById('pl-plt-next');
+        const error = dialog.querySelector('[role="alert"]');
+        const rows = [];
+        const pageSize = 50;
+        let cursor = {}, checked = 0, missing = 0, page = 0;
+        let running = false, pending = false, timer;
+
+        function renderPage() {
+            const tbody = dialog.querySelector('tbody');
+            tbody.replaceChildren();
+            for (const row of rows.slice(page * pageSize, (page + 1) * pageSize)) {
+                const tr = tbody.insertRow();
+                for (const value of [row.container, row.destination, row.PO_ID, row.pl_count, row.plt_count, row.reason]) {
+                    tr.insertCell().textContent = value === '' || value == null ? '—' : value;
+                }
+            }
+            if (!rows.length) {
+                const empty = tbody.insertRow().insertCell();
+                empty.colSpan = 6;
+                empty.className = 'text-center py-4';
+                empty.textContent = cursor ? '目前尚未发现异常，查询尚未完成。' : '查询完成，未发现不对应记录。';
+            }
+        }
+
+        function updateProgress() {
+            const state = !cursor ? '已完成' : running ? '核对中' : pending ? '本批结束后暂停' : '已暂停';
+            document.getElementById('pl-plt-progress').textContent =
+                `${state} · 已检查 ${checked} 组 · 未匹配 ${missing} 组 · 字段不匹配 ${rows.length - missing} 组`;
+            toggle.textContent = running ? '暂停' : '继续';
+            toggle.disabled = !cursor || (!running && pending);
+            restart.disabled = running || pending;
+            const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+            document.getElementById('pl-plt-page').textContent = `${page + 1} / ${pages}`;
+            previous.disabled = page === 0;
+            next.disabled = page + 1 >= pages;
+        }
+
+        function pause() {
+            running = false;
+            clearTimeout(timer);
+            updateProgress();
+        }
+
+        async function fetchBatch() {
+            if (!running || pending || !dialog.open || !cursor) return;
+            pending = true;
+            const data = new FormData();
+            data.set('csrfmiddlewaretoken', form.elements.csrfmiddlewaretoken.value);
+            data.set('step', 'check_pl_plt_mismatches');
+            for (const [key, value] of Object.entries(cursor)) data.set(key, value);
+            try {
+                const response = await fetch(form.action, {method: 'POST', body: data});
+                const result = await response.json();
+                if (!response.ok) {
+                    running = false;
+                    error.textContent = result.error || '本批核对失败，请稍后继续。';
+                    error.hidden = false;
+                    return;
+                }
+                const updateTable = rows.length < (page + 1) * pageSize;
+                rows.push(...result.rows);
+                checked += result.checked;
+                missing += result.rows.filter(row => !row.plt_count).length;
+                cursor = result.next;
+                if (!cursor) running = false;
+                if (updateTable) renderPage();
+            } catch {
+                running = false;
+                error.textContent = '未收到本批结果，已保留进度，请稍后继续。';
+                error.hidden = false;
+            } finally {
+                pending = false;
+                updateProgress();
+                if (running && dialog.open) timer = setTimeout(fetchBatch, 300);
+            }
+        }
+
+        function start(reset) {
+            if (running || pending) return;
+            if (reset) {
+                rows.length = checked = missing = page = 0;
+                cursor = {};
+                renderPage();
+            }
+            error.hidden = true;
+            running = true;
+            updateProgress();
+            fetchBatch();
+        }
+
+        document.getElementById('pl-plt-check-start').addEventListener('click', () => {
+            dialog.showModal();
+            if (!cursor || !('start_container' in cursor)) start(true);
+        });
+        document.getElementById('pl-plt-close').addEventListener('click', () => {
+            pause();
+            dialog.close();
+        });
+        dialog.addEventListener('cancel', pause);
+        toggle.addEventListener('click', () => running ? pause() : start(false));
+        restart.addEventListener('click', () => start(true));
+        function changePage(delta) {
+            page += delta;
+            renderPage();
+            dialog.querySelector('.lookup-table').scrollTop = 0;
+            updateProgress();
+        }
+        previous.addEventListener('click', () => changePage(-1));
+        next.addEventListener('click', () => changePage(1));
+    })();
+    </script>
     <dialog id="packinglist-results" class="packinglist-dialog" aria-labelledby="packinglist-title">
         <header>
             <strong id="packinglist-title">装箱单与卡板</strong>
