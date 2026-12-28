@@ -2,6 +2,8 @@ from typing import Any, Coroutine
 from django.db.models.functions import Trim
 from django.db.models.functions import TruncMonth
 from collections import Counter
+from secrets import choice
+from string import ascii_uppercase
 from django.contrib.auth.decorators import login_required
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
@@ -367,6 +369,8 @@ class ExceptionHandling(View):
             return await sync_to_async(render)(request, template, context)
         elif step == "lookup_packinglist_pallets":
             return await self.handle_lookup_packinglist_pallets(request)
+        elif step == "split_packinglist_pallets":
+            return await self.handle_split_packinglist_pallets(request)
         elif step == "delete_shipment":
             template, context = await self.handle_delete_shipment(request)
             return await sync_to_async(render)(request, template, context)
@@ -1605,7 +1609,9 @@ class ExceptionHandling(View):
         destination = request.POST.get("destination", "").strip()
         if not container_number or not destination:
             return JsonResponse({"error": "请输入柜号和仓点。"}, status=400)
+        return JsonResponse({"rows": self._packinglist_pallet_groups(container_number, destination)})
 
+    def _packinglist_pallet_groups(self, container_number: str, destination: str) -> list[dict]:
         packing_lists = PackingList.objects.filter(
             container_number__container_number__iexact=container_number,
             destination__iexact=destination,
@@ -1618,6 +1624,7 @@ class ExceptionHandling(View):
             po_id = row["PO_ID"] if (row["PO_ID"] or "").strip() else None
             key = (row["container_number_id"], po_id)
             group = groups.setdefault(key, {
+                "container_id": row["container_number_id"],
                 "container": row["container"],
                 "destination": row["destination"],
                 "PO_ID": po_id,
@@ -1641,7 +1648,69 @@ class ExceptionHandling(View):
                 group = groups.get((container_id, po_id))
                 if group:
                     group["pallet_ids"].append(pallet_id)
-        return JsonResponse({"rows": list(groups.values())})
+        return list(groups.values())
+
+    @sync_to_async
+    def handle_split_packinglist_pallets(self, request: HttpRequest) -> JsonResponse:
+        if not (request.user.is_authenticated and request.user.is_staff):
+            return JsonResponse({"error": "仅工作人员可拆分 PO_ID。"}, status=403)
+
+        container_number = request.POST.get("container_number", "").strip()
+        destination = request.POST.get("destination", "").strip()
+        old_po_id = request.POST.get("PO_ID", "")
+        container_id = request.POST.get("container_id", "")
+        packing_ids = request.POST.getlist("packing_list_ids")
+        pallet_ids = request.POST.getlist("pallet_ids")
+        if not container_number or not destination or not old_po_id.strip():
+            return JsonResponse({"error": "缺少柜号、仓点或原 PO_ID，请重新查询。"}, status=400)
+        if not packing_ids or not pallet_ids:
+            return JsonResponse({"error": "装箱单和卡板各至少选择 1 条。"}, status=400)
+        if any(not re.fullmatch(r"[1-9][0-9]{0,18}", value) or int(value) > 2**63 - 1
+               for value in [container_id, *packing_ids, *pallet_ids]):
+            return JsonResponse({"error": "记录 ID 无效，请重新查询。"}, status=400)
+
+        try:
+            with transaction.atomic():
+                # 只锁定并修改勾选的记录，卡板按查询时的同柜、同 PO_ID 校验。
+                pallets = list(Pallet.objects.select_for_update().filter(
+                    pk__in=pallet_ids, container_number_id=container_id, PO_ID=old_po_id,
+                ).order_by("pk"))
+                packing_lists = list(PackingList.objects.select_for_update().filter(
+                    pk__in=packing_ids, container_number_id=container_id, PO_ID=old_po_id,
+                    container_number__container_number__iexact=container_number,
+                    destination__iexact=destination,
+                ).order_by("pk"))
+                if len(pallets) != len(pallet_ids) or len(packing_lists) != len(packing_ids):
+                    return JsonResponse({"error": "所选记录已变更或不属于当前分组，请重新查询后再拆分。"}, status=409)
+
+                # 车次、账单等下游表的 PO_ID 更短，仅在新编号过长时缩短前缀。
+                po_limit = min(model._meta.get_field("PO_ID").max_length for model in (
+                    PackingList, Pallet, FleetShipmentPallet, InvoiceItemv2, PalletDestroyed,
+                ))
+                for _ in range(5):
+                    suffix = "-" + "".join(choice(ascii_uppercase) for _ in range(4))
+                    new_po_id = old_po_id[:po_limit - len(suffix)] + suffix
+                    if not (PackingList.objects.filter(PO_ID=new_po_id).exists()
+                            or Pallet.objects.filter(PO_ID=new_po_id).exists()):
+                        break
+                else:
+                    return JsonResponse({"error": "未能生成可用的新 PO_ID，请重试。"}, status=409)
+
+                for model, records in ((PackingList, packing_lists), (Pallet, pallets)):
+                    for record in records:
+                        record.PO_ID = new_po_id
+                    updated = bulk_update_with_history(
+                        records, model, fields=["PO_ID"], default_user=request.user,
+                        default_change_reason="港后状态异常：拆分 PO_ID",
+                    )
+                    if updated != len(records):
+                        raise RuntimeError(f"{model.__name__} 更新数量与选中数量不一致")
+                rows = self._packinglist_pallet_groups(container_number, destination)
+        except Exception:
+            logger.exception("拆分 PO_ID 失败，柜号 %s，原 PO_ID %s", container_number, old_po_id)
+            return JsonResponse({"error": "拆分失败，请重新查询并联系技术人员检查日志。"}, status=500)
+
+        return JsonResponse({"rows": rows, "new_po_id": new_po_id})
 
     async def handle_pallet_transfer_LA(self, request):
         '''批量将上面的柜子里，没出库的板子location都改到NJ-07001'''

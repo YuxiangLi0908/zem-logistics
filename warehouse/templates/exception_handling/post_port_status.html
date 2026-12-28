@@ -60,7 +60,7 @@
     }
     #packinglist-lookup label { margin: 0; font-weight: 600; }
     #packinglist-lookup button:disabled { opacity: .65; cursor: wait; }
-    #packinglist-results {
+    .packinglist-dialog {
         width: min(1100px, 94vw);
         padding: 0;
         border: 0;
@@ -68,8 +68,8 @@
         color: #2c3e50;
         box-shadow: 0 16px 48px rgba(0, 0, 0, .22);
     }
-    #packinglist-results::backdrop { background: rgba(15, 23, 42, .45); }
-    #packinglist-results header {
+    .packinglist-dialog::backdrop { background: rgba(15, 23, 42, .45); }
+    .packinglist-dialog header {
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -82,11 +82,37 @@
         overflow: auto;
         max-height: 65vh;
     }
-    #packinglist-results table { margin: 0; min-width: 760px; }
+    #packinglist-results table { margin: 0; min-width: 840px; }
     #packinglist-results th { position: sticky; top: 0; white-space: nowrap; }
     #packinglist-results td { overflow-wrap: anywhere; }
     #packinglist-results td:nth-child(3),
-    #packinglist-results td:nth-child(6) { width: 24%; }
+    #packinglist-results td:nth-child(6) { width: 21%; }
+    #packinglist-results td:nth-child(7) { white-space: nowrap; }
+    #packinglist-results .split-result { background: #e2f7ed; }
+    #packinglist-results [role="status"], #po-split-context { overflow-wrap: anywhere; }
+    #po-split-dialog { width: min(680px, 94vw); }
+    #po-split-dialog fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    #po-split-dialog .split-lists {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+    #po-split-dialog .split-list { border: 1px solid #d9e2ea; border-radius: 6px; overflow: hidden; }
+    #po-split-dialog .split-list-heading { padding: 9px 12px; background: #edf3f8; font-weight: 600; }
+    #po-split-dialog .split-options { max-height: 36vh; overflow: auto; }
+    #po-split-dialog .split-options label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 0;
+        padding: 9px 12px;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+    }
+    #po-split-dialog .split-options label:hover { background: #f4f8fb; }
+    #po-split-dialog .split-options label:has(:checked) { background: #e2f7ed; color: #116443; }
+    #po-split-dialog input { accent-color: #168453; }
+    #po-split-dialog button:disabled { opacity: .55; cursor: not-allowed; }
 
     .message {
         padding: 12px;
@@ -1230,31 +1256,182 @@
         <button type="submit" class="search-btn">查询装箱单与卡板</button>
         <span class="text-danger" role="alert"></span>
     </form>
-    <dialog id="packinglist-results" aria-labelledby="packinglist-title">
+    <dialog id="packinglist-results" class="packinglist-dialog" aria-labelledby="packinglist-title">
         <header>
             <strong id="packinglist-title">装箱单与卡板</strong>
             <button type="button" class="btn btn-sm btn-outline-light" onclick="this.closest('dialog').close()">关闭</button>
         </header>
         <div class="px-3 py-2 small text-muted">按 PO_ID 分组，列出该仓点的装箱单 ID 和同柜同 PO_ID 的卡板 ID。未填写 PO_ID 的装箱单不关联卡板。</div>
+        <div class="px-3 mb-2 text-success" role="status" hidden></div>
         <div class="lookup-table">
             <table class="data-table">
                 <thead>
                     <tr>
                         <th>柜号</th><th>仓点</th><th>装箱单 ID</th>
-                        <th>派送方式</th><th>PO_ID</th><th>卡板 ID</th>
+                        <th>派送方式</th><th>PO_ID</th><th>卡板 ID</th><th>操作</th>
                     </tr>
                 </thead>
                 <tbody></tbody>
             </table>
         </div>
     </dialog>
+    <dialog id="po-split-dialog" class="packinglist-dialog" aria-labelledby="po-split-title">
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="step" value="split_packinglist_pallets">
+            <fieldset>
+                <header>
+                    <strong id="po-split-title">拆分 PO_ID</strong>
+                    <button type="button" class="btn btn-sm btn-outline-light" onclick="this.closest('dialog').close()">取消</button>
+                </header>
+                <div class="p-3">
+                    <div id="po-split-context" class="font-weight-bold"></div>
+                    <p class="small text-muted my-2">两侧各至少勾选 1 条，数量可以不同。所选记录将共用一个新 PO_ID，未选记录保留原编号。</p>
+                    <div class="split-lists">
+                        <div class="split-list">
+                            <div class="split-list-heading" id="split-packing-title">装箱单 ID <span></span></div>
+                            <div class="split-options" role="group" aria-labelledby="split-packing-title" id="split-packing"></div>
+                        </div>
+                        <div class="split-list">
+                            <div class="split-list-heading" id="split-pallet-title">卡板 ID <span></span></div>
+                            <div class="split-options" role="group" aria-labelledby="split-pallet-title" id="split-pallet"></div>
+                        </div>
+                    </div>
+                    <div id="po-split-warning" class="small mt-2 text-danger" hidden>本组有一侧已全选，拆分后留在原 PO_ID 的记录可能失去对应关系，请核对。</div>
+                    <div class="text-danger mt-2" role="alert"></div>
+                    <div class="text-right mt-3">
+                        <button type="submit" class="search-btn" disabled>重新分配 PO_ID</button>
+                    </div>
+                </div>
+            </fieldset>
+        </form>
+    </dialog>
     <script>
+    (() => {
+        const dialog = document.getElementById('packinglist-results');
+        const splitDialog = document.getElementById('po-split-dialog');
+        const splitForm = splitDialog.querySelector('form');
+        const controls = splitForm.querySelector('fieldset');
+        const submit = splitForm.querySelector('[type="submit"]');
+        const splitError = splitForm.querySelector('[role="alert"]');
+        let splitGroup;
+
+        function renderGroups(rows, newPoId = '') {
+            const tbody = dialog.querySelector('tbody');
+            tbody.replaceChildren();
+            for (const row of rows) {
+                const tr = tbody.insertRow();
+                if (row.PO_ID === newPoId) tr.classList.add('split-result');
+                const values = [
+                    row.container, row.destination, row.packing_list_ids.join(', '),
+                    row.delivery_methods.join('、'), row.PO_ID || '未填写', row.pallet_ids.join(', ')
+                ];
+                for (const value of values) {
+                    tr.insertCell().textContent = value || '—';
+                }
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn btn-sm btn-outline-primary';
+                button.textContent = '拆分';
+                button.disabled = !row.PO_ID || !row.pallet_ids.length;
+                if (button.disabled) button.title = '需要原 PO_ID 和对应卡板才能拆分';
+                button.addEventListener('click', () => openSplit(row));
+                tr.insertCell().append(button);
+            }
+            if (!rows.length) {
+                const empty = tbody.insertRow().insertCell();
+                empty.colSpan = 7;
+                empty.className = 'text-center py-4';
+                empty.textContent = '未找到符合该柜号和仓点的装箱单。';
+            }
+            dialog.querySelector('#packinglist-title').textContent = `装箱单与卡板（共 ${rows.length} 组）`;
+            const status = dialog.querySelector('[role="status"]');
+            status.hidden = !newPoId;
+            status.textContent = newPoId ? `已重新分配，新的 PO_ID 为 ${newPoId}` : '';
+            if (!dialog.open) dialog.showModal();
+            if (newPoId) {
+                dialog.querySelector('.split-result')?.scrollIntoView({block: 'nearest'});
+            } else {
+                dialog.querySelector('.lookup-table').scrollTop = 0;
+            }
+        }
+
+        function fillOptions(listId, field, ids) {
+            const list = document.getElementById(listId);
+            list.replaceChildren();
+            for (const id of ids) {
+                const label = document.createElement('label');
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.name = field;
+                checkbox.value = id;
+                label.append(checkbox, String(id));
+                list.append(label);
+            }
+            list.scrollTop = 0;
+        }
+
+        function updateSelection() {
+            const packing = splitForm.querySelectorAll('[name="packing_list_ids"]:checked').length;
+            const pallets = splitForm.querySelectorAll('[name="pallet_ids"]:checked').length;
+            const packingTotal = splitGroup.packing_list_ids.length;
+            const palletTotal = splitGroup.pallet_ids.length;
+            document.querySelector('#split-packing-title span').textContent = `（${packing}/${packingTotal}）`;
+            document.querySelector('#split-pallet-title span').textContent = `（${pallets}/${palletTotal}）`;
+            submit.disabled = !packing || !pallets;
+            document.getElementById('po-split-warning').hidden =
+                submit.disabled || (packing === packingTotal) === (pallets === palletTotal);
+        }
+
+        function openSplit(row) {
+            splitGroup = row;
+            splitError.textContent = '';
+            document.getElementById('po-split-context').textContent =
+                `${row.container} · ${row.destination} · 原 PO_ID ${row.PO_ID}`;
+            fillOptions('split-packing', 'packing_list_ids', row.packing_list_ids);
+            fillOptions('split-pallet', 'pallet_ids', row.pallet_ids);
+            updateSelection();
+            splitDialog.showModal();
+        }
+
+        splitForm.addEventListener('change', updateSelection);
+        splitDialog.addEventListener('cancel', event => {
+            if (controls.disabled) event.preventDefault();
+        });
+        splitForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (controls.disabled || submit.disabled) return;
+            // FormData 只包含勾选的装箱单和卡板 ID。
+            const data = new FormData(splitForm);
+            data.set('container_id', splitGroup.container_id);
+            data.set('container_number', splitGroup.container);
+            data.set('destination', splitGroup.destination);
+            data.set('PO_ID', splitGroup.PO_ID);
+            splitError.textContent = '';
+            controls.disabled = true;
+            submit.textContent = '分配中…';
+            try {
+                const response = await fetch(splitForm.action, {method: 'POST', body: data});
+                const result = await response.json();
+                if (!response.ok || !result.new_po_id) {
+                    splitError.textContent = result.error || '拆分未完成，请重新查询。';
+                    return;
+                }
+                splitDialog.close();
+                renderGroups(result.rows, result.new_po_id);
+            } catch {
+                splitError.textContent = '未能确认拆分结果，请关闭弹框并重新查询后核对。';
+            } finally {
+                controls.disabled = false;
+                submit.textContent = '重新分配 PO_ID';
+            }
+        });
+
         document.getElementById('packinglist-lookup').addEventListener('submit', async function (event) {
             event.preventDefault();
             const button = this.querySelector('button');
             if (button.disabled) return;
             const error = this.querySelector('[role="alert"]');
-            const dialog = document.getElementById('packinglist-results');
             const data = new FormData(this);
             error.textContent = '';
             button.disabled = true;
@@ -1266,27 +1443,7 @@
                     error.textContent = result.error || '查询失败，请稍后重试。';
                     return;
                 }
-                const tbody = dialog.querySelector('tbody');
-                tbody.replaceChildren();
-                for (const row of result.rows) {
-                    const tr = tbody.insertRow();
-                    const values = [
-                        row.container, row.destination, row.packing_list_ids.join(', '),
-                        row.delivery_methods.join('、'), row.PO_ID || '未填写', row.pallet_ids.join(', ')
-                    ];
-                    for (const value of values) {
-                        tr.insertCell().textContent = value || '—';
-                    }
-                }
-                if (!result.rows.length) {
-                    const empty = tbody.insertRow().insertCell();
-                    empty.colSpan = 6;
-                    empty.className = 'text-center py-4';
-                    empty.textContent = '未找到符合该柜号和仓点的装箱单。';
-                }
-                dialog.querySelector('#packinglist-title').textContent = `装箱单与卡板（共 ${result.rows.length} 组）`;
-                dialog.showModal();
-                dialog.querySelector('.lookup-table').scrollTop = 0;
+                renderGroups(result.rows);
             } catch {
                 error.textContent = '查询失败，请刷新页面后重试。';
             } finally {
@@ -1294,6 +1451,7 @@
                 button.textContent = '查询装箱单与卡板';
             }
         });
+    })();
     </script>
 {% endif %}
 
