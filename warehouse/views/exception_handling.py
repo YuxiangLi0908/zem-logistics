@@ -1681,6 +1681,7 @@ class ExceptionHandling(View):
             Order.objects.filter(
                 container_number_id__gte=start_container,
                 vessel_id__vessel_eta__gte=make_aware(datetime(2026, 6, 1)),
+                offload_id__offload_at__isnull=False,
             ).order_by("container_number_id").values_list("container_number_id", flat=True)
             .distinct()[:container_limit + 1]
         )
