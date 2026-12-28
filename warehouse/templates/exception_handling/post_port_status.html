@@ -85,7 +85,10 @@
     .packinglist-dialog table { margin: 0; min-width: 840px; }
     .packinglist-dialog th { position: sticky; top: 0; white-space: nowrap; }
     .packinglist-dialog td { overflow-wrap: anywhere; }
+    #pl-plt-check { width: min(1260px, 94vw); }
     #pl-plt-check .lookup-table { max-height: 55vh; }
+    #pl-plt-check table { min-width: 1020px; }
+    #pl-plt-check td:nth-child(2), #pl-plt-check td:nth-child(5) { white-space: nowrap; }
     #pl-plt-check .scan-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 1rem 1rem; }
     #pl-plt-check td:last-child { width: 28%; color: #a52a21; }
     #packinglist-results td:nth-child(3),
@@ -1266,7 +1269,7 @@
             <button type="button" class="btn btn-sm btn-outline-light" id="pl-plt-close">关闭</button>
         </header>
         <p class="px-3 py-2 mb-1 small text-muted">
-            全部仓库，ETA 从 2026/06/01 起，按柜号和 PO_ID 核对已拆柜、未出库的装箱单。关闭弹框会暂停，刷新页面会清空本次结果。
+            全部仓库，ETA 从 2026/06/01 起，排除直送订单，按柜号和 PO_ID 核对已拆柜、未出库的装箱单。关闭弹框会暂停，刷新页面会清空本次结果。
         </p>
         <div class="scan-bar">
             <strong id="pl-plt-progress" class="mr-auto" role="status"></strong>
@@ -1277,7 +1280,8 @@
         <div class="lookup-table">
             <table class="data-table">
                 <thead><tr>
-                    <th>柜号</th><th>仓点</th><th>PO_ID</th><th>装箱单条数</th><th>卡板条数</th><th>不对应原因</th>
+                    <th>柜号</th><th>船舶 ETA</th><th>仓点</th><th>PO_ID</th><th>是否有约</th>
+                    <th>装箱单条数</th><th>卡板条数</th><th>不对应原因</th>
                 </tr></thead>
                 <tbody></tbody>
             </table>
@@ -1308,13 +1312,14 @@
             tbody.replaceChildren();
             for (const row of rows.slice(page * pageSize, (page + 1) * pageSize)) {
                 const tr = tbody.insertRow();
-                for (const value of [row.container, row.destination, row.PO_ID, row.pl_count, row.plt_count, row.reason]) {
+                for (const value of [row.container, row.vessel_eta, row.destination, row.PO_ID,
+                                     row.booking_status, row.pl_count, row.plt_count, row.reason]) {
                     tr.insertCell().textContent = value === '' || value == null ? '—' : value;
                 }
             }
             if (!rows.length) {
                 const empty = tbody.insertRow().insertCell();
-                empty.colSpan = 6;
+                empty.colSpan = 8;
                 empty.className = 'text-center py-4';
                 empty.textContent = cursor ? '目前尚未发现异常，查询尚未完成。' : '查询完成，未发现不对应记录。';
             }
