@@ -52,6 +52,42 @@
         background-color: #2ecc71;
     }
 
+    #packinglist-lookup {
+        margin-top: 15px;
+        padding: 15px;
+        background: #f8f9fa;
+        border-radius: 8px;
+    }
+    #packinglist-lookup label { margin: 0; font-weight: 600; }
+    #packinglist-lookup button:disabled { opacity: .65; cursor: wait; }
+    #packinglist-results {
+        width: min(1100px, 94vw);
+        padding: 0;
+        border: 0;
+        border-radius: 10px;
+        color: #2c3e50;
+        box-shadow: 0 16px 48px rgba(0, 0, 0, .22);
+    }
+    #packinglist-results::backdrop { background: rgba(15, 23, 42, .45); }
+    #packinglist-results header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 14px 20px;
+        background: #34495e;
+        color: white;
+    }
+    #packinglist-results .lookup-table {
+        margin: 0 1rem 1rem;
+        overflow: auto;
+        max-height: 65vh;
+    }
+    #packinglist-results table { margin: 0; min-width: 760px; }
+    #packinglist-results th { position: sticky; top: 0; white-space: nowrap; }
+    #packinglist-results td { overflow-wrap: anywhere; }
+    #packinglist-results td:nth-child(3),
+    #packinglist-results td:nth-child(6) { width: 24%; }
+
     .message {
         padding: 12px;
         border-radius: 4px;
@@ -1184,6 +1220,81 @@
             <button type="submit" class="search-btn">板子都归到NJ</button>
         </form>
     </div>
+    <form id="packinglist-lookup" method="post" class="search-input-group">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="lookup_packinglist_pallets">
+        <label for="lookup-container">柜号</label>
+        <input id="lookup-container" type="text" name="container_number" placeholder="请输入完整柜号" required>
+        <label for="lookup-destination">仓点</label>
+        <input id="lookup-destination" type="text" name="destination" placeholder="例如 ABE8" required>
+        <button type="submit" class="search-btn">查询装箱单与卡板</button>
+        <span class="text-danger" role="alert"></span>
+    </form>
+    <dialog id="packinglist-results" aria-labelledby="packinglist-title">
+        <header>
+            <strong id="packinglist-title">装箱单与卡板</strong>
+            <button type="button" class="btn btn-sm btn-outline-light" onclick="this.closest('dialog').close()">关闭</button>
+        </header>
+        <div class="px-3 py-2 small text-muted">按 PO_ID 分组，列出该仓点的装箱单 ID 和同柜同 PO_ID 的卡板 ID。未填写 PO_ID 的装箱单不关联卡板。</div>
+        <div class="lookup-table">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>柜号</th><th>仓点</th><th>装箱单 ID</th>
+                        <th>派送方式</th><th>PO_ID</th><th>卡板 ID</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </dialog>
+    <script>
+        document.getElementById('packinglist-lookup').addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const button = this.querySelector('button');
+            if (button.disabled) return;
+            const error = this.querySelector('[role="alert"]');
+            const dialog = document.getElementById('packinglist-results');
+            const data = new FormData(this);
+            error.textContent = '';
+            button.disabled = true;
+            button.textContent = '查询中…';
+            try {
+                const response = await fetch(this.action, {method: 'POST', body: data});
+                const result = await response.json();
+                if (!response.ok) {
+                    error.textContent = result.error || '查询失败，请稍后重试。';
+                    return;
+                }
+                const tbody = dialog.querySelector('tbody');
+                tbody.replaceChildren();
+                for (const row of result.rows) {
+                    const tr = tbody.insertRow();
+                    const values = [
+                        row.container, row.destination, row.packing_list_ids.join(', '),
+                        row.delivery_methods.join('、'), row.PO_ID || '未填写', row.pallet_ids.join(', ')
+                    ];
+                    for (const value of values) {
+                        tr.insertCell().textContent = value || '—';
+                    }
+                }
+                if (!result.rows.length) {
+                    const empty = tbody.insertRow().insertCell();
+                    empty.colSpan = 6;
+                    empty.className = 'text-center py-4';
+                    empty.textContent = '未找到符合该柜号和仓点的装箱单。';
+                }
+                dialog.querySelector('#packinglist-title').textContent = `装箱单与卡板（共 ${result.rows.length} 组）`;
+                dialog.showModal();
+                dialog.querySelector('.lookup-table').scrollTop = 0;
+            } catch {
+                error.textContent = '查询失败，请刷新页面后重试。';
+            } finally {
+                button.disabled = false;
+                button.textContent = '查询装箱单与卡板';
+            }
+        });
+    </script>
 {% endif %}
 
 <!-- 车次送达时间修复结果 -->

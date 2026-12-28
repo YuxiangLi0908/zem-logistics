@@ -25,7 +25,7 @@ from django.contrib.postgres.aggregates import ArrayAgg, StringAgg
 from warehouse.forms.upload_file import UploadFileForm
 from asgiref.sync import sync_to_async
 from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
-from django.http import HttpRequest, HttpResponse, HttpResponseForbidden
+from django.http import HttpRequest, HttpResponse, HttpResponseForbidden, JsonResponse
 from warehouse.models.order import Order
 from django.contrib.auth.models import User
 from warehouse.models.container import Container
@@ -365,6 +365,8 @@ class ExceptionHandling(View):
         elif step == "pallet_transfer_LA":
             template, context = await self.handle_pallet_transfer_LA(request)
             return await sync_to_async(render)(request, template, context)
+        elif step == "lookup_packinglist_pallets":
+            return await self.handle_lookup_packinglist_pallets(request)
         elif step == "delete_shipment":
             template, context = await self.handle_delete_shipment(request)
             return await sync_to_async(render)(request, template, context)
@@ -1593,6 +1595,53 @@ class ExceptionHandling(View):
             'recalculate_by_container_records': result_records
         }
         return self.template_post_port_status, context
+
+    @sync_to_async
+    def handle_lookup_packinglist_pallets(self, request: HttpRequest) -> JsonResponse:
+        if not (request.user.is_authenticated and request.user.is_staff):
+            return JsonResponse({"error": "仅工作人员可查询装箱单和卡板。"}, status=403)
+
+        container_number = request.POST.get("container_number", "").strip()
+        destination = request.POST.get("destination", "").strip()
+        if not container_number or not destination:
+            return JsonResponse({"error": "请输入柜号和仓点。"}, status=400)
+
+        packing_lists = PackingList.objects.filter(
+            container_number__container_number__iexact=container_number,
+            destination__iexact=destination,
+        ).order_by("id").values(
+            "id", "container_number_id", "destination", "delivery_method", "PO_ID",
+            container=F("container_number__container_number"),
+        )
+        groups = {}
+        for row in packing_lists:
+            po_id = row["PO_ID"] if (row["PO_ID"] or "").strip() else None
+            key = (row["container_number_id"], po_id)
+            group = groups.setdefault(key, {
+                "container": row["container"],
+                "destination": row["destination"],
+                "PO_ID": po_id,
+                "packing_list_ids": [],
+                "delivery_methods": [],
+                "pallet_ids": [],
+            })
+            group["packing_list_ids"].append(row["id"])
+            method = row["delivery_method"]
+            if method and method not in group["delivery_methods"]:
+                group["delivery_methods"].append(method)
+
+        # 仓点只筛选装箱单。按同柜、同 PO_ID 汇总卡板，空 PO_ID 不互相关联。
+        po_ids = {po_id for _, po_id in groups if po_id}
+        if po_ids:
+            pallets = Pallet.objects.filter(
+                container_number_id__in={container_id for container_id, _ in groups},
+                PO_ID__in=po_ids,
+            ).order_by("id").values_list("container_number_id", "PO_ID", "id")
+            for container_id, po_id, pallet_id in pallets:
+                group = groups.get((container_id, po_id))
+                if group:
+                    group["pallet_ids"].append(pallet_id)
+        return JsonResponse({"rows": list(groups.values())})
 
     async def handle_pallet_transfer_LA(self, request):
         '''批量将上面的柜子里，没出库的板子location都改到NJ-07001'''
