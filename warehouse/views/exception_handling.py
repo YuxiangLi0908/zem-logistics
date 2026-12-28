@@ -61,7 +61,7 @@ from warehouse.models.dropship_cargo import DropshipCargo
 from warehouse.models.dropship_shipment import DropshipShipment
 from warehouse.models.dropship_shipment_detail import DropshipShipmentDetail
 from warehouse.forms.warehouse_form import ZemWarehouseForm
-from django.db import transaction
+from django.db import DatabaseError, connection, transaction
 from asgiref.sync import sync_to_async
 
 from warehouse.models.warehouse import ZemWarehouse
@@ -166,6 +166,8 @@ class ExceptionHandling(View):
         
     async def post(self, request: HttpRequest) -> HttpResponse:
         step = request.POST.get("step", None)
+        if step == "check_pl_plt_mismatches":
+            return await self.handle_check_pl_plt_mismatches(request)
         if step == "check_combina_container_compliance":
             return await self.handle_check_combina_container_compliance(request)
         if step == "repair_dropshipping_offload_times":
@@ -1649,6 +1651,108 @@ class ExceptionHandling(View):
                 if group:
                     group["pallet_ids"].append(pallet_id)
         return list(groups.values())
+
+    @sync_to_async
+    def handle_check_pl_plt_mismatches(self, request: HttpRequest) -> JsonResponse:
+        if not (request.user.is_authenticated and request.user.is_staff):
+            return JsonResponse({"error": "仅工作人员可核对装箱单和卡板。"}, status=403)
+        start = request.POST.get("start_container", "0")
+        after_po = request.POST.get("after_po")
+        if not re.fullmatch(r"[0-9]{1,18}", start) or len(after_po or "") > 200:
+            return JsonResponse({"error": "查询位置无效，请重新查询。"}, status=400)
+        try:
+            with transaction.atomic():
+                if connection.vendor == "postgresql":
+                    # 各进程共用一个非阻塞锁，仅保护本次只读批次，事务结束自动释放。
+                    with connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL statement_timeout = '5s'")
+                        cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext('warehouse.pl_plt_check'))")
+                        if not cursor.fetchone()[0]:
+                            return JsonResponse({"error": "其他用户正在核对，请稍后继续。"}, status=429)
+                return JsonResponse(self._check_pl_plt_batch(int(start), after_po))
+        except DatabaseError:
+            logger.exception("装箱单卡板分批核对失败，起始柜 ID %s", start)
+            return JsonResponse({"error": "本批查询超时或数据库繁忙，可稍后继续。"}, status=503)
+
+    def _check_pl_plt_batch(self, start_container: int, after_po: str | None) -> dict:
+        # 先用柜号外键索引取一小批柜。一个柜可能关联多条订单，不能直接联表累计装箱单。
+        container_limit, group_limit = 20, 200
+        container_ids = list(
+            Order.objects.filter(
+                container_number_id__gte=start_container,
+                vessel_id__vessel_eta__gte=make_aware(datetime(2026, 6, 1)),
+                offload_id__offload_at__isnull=False,
+            ).order_by("container_number_id").values_list("container_number_id", flat=True)
+            .distinct()[:container_limit + 1]
+        )
+        next_cursor = None
+        if len(container_ids) > container_limit:
+            next_cursor = {"start_container": container_ids.pop()}
+
+        packing = PackingList.objects.filter(
+            container_number_id__in=container_ids, shipment_batch_number__shipped_at__isnull=True,
+        ).annotate(po_key=Coalesce("PO_ID", Value("")))
+        if after_po is not None:
+            packing = packing.filter(Q(container_number_id__gt=start_container) | Q(po_key__gt=after_po))
+
+        def merge_values(sets, fields):
+            for values, raw in zip(sets, fields):
+                for part in (raw or "").replace("，", ",").split(","):
+                    value = part.strip()
+                    if value:
+                        values.add(value)
+
+        fields = ("shipping_mark", "fba_id", "ref_id")
+        groups = {}
+        packing_rows = packing.order_by("container_number_id", "po_key").values_list(
+            "container_number_id", "po_key", "container_number__container_number", "destination", *fields,
+        )
+        for container_id, po_id, number, destination, *values in packing_rows.iterator(chunk_size=100):
+            key = (container_id, po_id)
+            if key not in groups:
+                # 大柜也分批，只在完整 PO 组的边界停下，下一批从上一个组之后继续。
+                if len(groups) == group_limit:
+                    last_container, last_po = next(reversed(groups))
+                    next_cursor = {"start_container": last_container, "after_po": last_po}
+                    break
+                groups[key] = {
+                    "container": number, "destinations": set(), "pl_count": 0, "plt_count": 0,
+                    "pl": [set() for _ in fields], "plt": [set() for _ in fields],
+                }
+            group = groups[key]
+            group["pl_count"] += 1
+            if destination:
+                group["destinations"].add(destination)
+            merge_values(group["pl"], values)
+
+        # 仅按本批柜号和 PO_ID 批量读取卡板，不按仓点再拆分，也不逐个 PO 查库。
+        po_ids = {po_id for _, po_id in groups if po_id.strip()}
+        if po_ids:
+            pallets = Pallet.objects.filter(
+                container_number_id__in={key[0] for key in groups}, PO_ID__in=po_ids,
+            ).values_list("container_number_id", "PO_ID", *fields)
+            for container_id, po_id, *values in pallets.iterator(chunk_size=50):
+                group = groups.get((container_id, po_id))
+                if group:
+                    group["plt_count"] += 1
+                    merge_values(group["plt"], values)
+
+        rows = []
+        for (_, po_id), group in groups.items():
+            if not group["plt_count"]:
+                reason = "未匹配记录" if po_id.strip() else "未匹配记录（装箱单 PO_ID 为空）"
+            else:
+                reason = "、".join(
+                    f"{label}不匹配" for label, pl, plt in zip(("唛头", "FBA", "REF"), group["pl"], group["plt"])
+                    if pl != plt
+                )
+            if reason:
+                rows.append({
+                    "container": group["container"], "destination": "、".join(sorted(group["destinations"])),
+                    "PO_ID": po_id, "pl_count": group["pl_count"], "plt_count": group["plt_count"],
+                    "reason": reason,
+                })
+        return {"rows": rows, "checked": len(groups), "next": next_cursor}
 
     @sync_to_async
     def handle_split_packinglist_pallets(self, request: HttpRequest) -> JsonResponse:
