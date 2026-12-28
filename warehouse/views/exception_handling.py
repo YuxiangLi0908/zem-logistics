@@ -1677,14 +1677,17 @@ class ExceptionHandling(View):
     def _check_pl_plt_batch(self, start_container: int, after_po: str | None) -> dict:
         # 先用柜号外键索引取一小批柜。一个柜可能关联多条订单，不能直接联表累计装箱单。
         container_limit, group_limit = 20, 200
-        container_ids = list(
+        # 同柜存在多条符合条件的订单时，显示其中最晚的 ETA。
+        container_etas = dict(
             Order.objects.filter(
                 container_number_id__gte=start_container,
                 vessel_id__vessel_eta__gte=make_aware(datetime(2026, 6, 1)),
                 offload_id__offload_at__isnull=False,
-            ).order_by("container_number_id").values_list("container_number_id", flat=True)
-            .distinct()[:container_limit + 1]
+            ).exclude(order_type="直送")
+            .values("container_number_id").annotate(latest_eta=Max("vessel_id__vessel_eta"))
+            .order_by("container_number_id").values_list("container_number_id", "latest_eta")[:container_limit + 1]
         )
+        container_ids = list(container_etas)
         next_cursor = None
         if len(container_ids) > container_limit:
             next_cursor = {"start_container": container_ids.pop()}
@@ -1705,9 +1708,10 @@ class ExceptionHandling(View):
         fields = ("shipping_mark", "fba_id", "ref_id")
         groups = {}
         packing_rows = packing.order_by("container_number_id", "po_key").values_list(
-            "container_number_id", "po_key", "container_number__container_number", "destination", *fields,
+            "container_number_id", "po_key", "container_number__container_number", "destination",
+            "shipment_batch_number_id", *fields,
         )
-        for container_id, po_id, number, destination, *values in packing_rows.iterator(chunk_size=100):
+        for container_id, po_id, number, destination, shipment_id, *values in packing_rows.iterator(chunk_size=100):
             key = (container_id, po_id)
             if key not in groups:
                 # 大柜也分批，只在完整 PO 组的边界停下，下一批从上一个组之后继续。
@@ -1717,10 +1721,13 @@ class ExceptionHandling(View):
                     break
                 groups[key] = {
                     "container": number, "destinations": set(), "pl_count": 0, "plt_count": 0,
+                    "booked_count": 0,
                     "pl": [set() for _ in fields], "plt": [set() for _ in fields],
                 }
             group = groups[key]
             group["pl_count"] += 1
+            if shipment_id is not None:
+                group["booked_count"] += 1
             if destination:
                 group["destinations"].add(destination)
             merge_values(group["pl"], values)
@@ -1738,7 +1745,7 @@ class ExceptionHandling(View):
                     merge_values(group["plt"], values)
 
         rows = []
-        for (_, po_id), group in groups.items():
+        for (container_id, po_id), group in groups.items():
             if not group["plt_count"]:
                 reason = "未匹配记录" if po_id.strip() else "未匹配记录（装箱单 PO_ID 为空）"
             else:
@@ -1747,8 +1754,16 @@ class ExceptionHandling(View):
                     if pl != plt
                 )
             if reason:
+                if group["booked_count"] == 0:
+                    booking_status = "无约"
+                elif group["booked_count"] == group["pl_count"]:
+                    booking_status = "有约"
+                else:
+                    booking_status = "部分有约"
                 rows.append({
                     "container": group["container"], "destination": "、".join(sorted(group["destinations"])),
+                    "vessel_eta": container_etas[container_id].strftime("%Y-%m-%d %H:%M"),
+                    "booking_status": booking_status,
                     "PO_ID": po_id, "pl_count": group["pl_count"], "plt_count": group["plt_count"],
                     "reason": reason,
                 })
